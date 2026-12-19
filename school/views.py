@@ -36,9 +36,22 @@ class CourseViewSet(SoftDeleteViewSet):
                 if paid_for(learner) > fee: raise ValidationError({'fee': 'Fee cannot be less than payments already recorded.'})
             serializer.save()
 
+def save_person(serializer, locked):
+    if locked.user_id and serializer.validated_data.get('email', locked.email) != locked.email:
+        raise ValidationError({'email': 'Unlink the account before changing its email.'})
+    # A concurrent link or unlink must not be overwritten by a stale form.
+    serializer.instance = locked
+    serializer.save()
+
+
 class InstructorViewSet(SoftDeleteViewSet):
     queryset = Instructor.objects.order_by('name')
     serializer_class = InstructorSerializer
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        save_person(serializer, Instructor.objects.select_for_update().get(pk=serializer.instance.pk))
+
     @action(detail=True, methods=['get'])
     def lessons(self, request, pk=None):
         return slot_list(self, self.get_object().slots.select_related('instructor', 'learner').order_by('-lesson_date', 'start_time'))
@@ -68,7 +81,7 @@ class LearnerViewSet(SoftDeleteViewSet):
             course = Course.objects.get(pk=target.pk)
             if not course.is_active and course.pk != learner.course_id: raise ValidationError({'course': 'Course must be active.'})
             if paid_for(learner) > course.fee: raise ValidationError({'course': 'Course fee is less than payments already recorded.'})
-            serializer.save()
+            save_person(serializer, learner)
     @action(detail=True, methods=['get'])
     def payments(self, request, pk=None):
         learner = self.get_object()

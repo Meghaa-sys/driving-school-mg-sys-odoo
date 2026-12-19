@@ -25,7 +25,7 @@ python manage.py seed_courses
 python manage.py runserver
 ```
 
-The command trusts the UUID you provide; confirm it belongs to the intended existing Auth user. It will not overwrite an existing profile. The seed command adds examples only if a course name is absent. The Refresher example is one ?700 lesson, because a course requires a total lesson count; create another enrollment to track another lesson.
+The command checks that the Auth UUID and verified email match before granting admin access. It will not overwrite an existing profile. The seed command adds examples only if a course name is absent. The Refresher example is one ?700 lesson, because a course requires a total lesson count; create another enrollment to track another lesson.
 
 Django creates the six application tables through migrations. Supabase can expose public-schema tables via its Data API: enable RLS and deny direct `anon` and `authenticated` access to these tables, or place them in a schema not exposed by the Data API. Use a backend database role with the necessary permissions. Never put the database password, JWT secret, or service-role key in Next.js. Production deployments must use HTTPS, a strong secret, `DEBUG=False`, restrictive hosts and CORS origins, and a production WSGI/ASGI server.
 
@@ -41,7 +41,7 @@ SQLite is only for local development; PostgreSQL row locks are required for conc
 
 ## Relationships and behavior
 
-- A profile uses the same UUID as its Supabase Auth user; only profiles with role `admin` can use the API. Instructor and learner `user_id` fields are reserved for future Auth links.
+- Profiles use the Supabase Auth UUID. Each role has its own API. Administrators link verified users from the instructor and learner lists. Deactivation blocks access immediately on the next API request.
 - Each learner belongs to a course and can have an assigned instructor. Each slot belongs to an instructor and may reference a learner. Each payment belongs to a learner. Foreign keys protect history; deleting a course, instructor or learner via the API deactivates it.
 - `duration` is minutes per lesson. A learner's balance is their current course fee minus their payments. Fee or course changes that would make existing payments exceed the fee are rejected. Revenue and outstanding include inactive learners, preserving historical amounts.
 - A slot is created available; only available slots can be edited or assigned. Cancel preserves it, including any learner; only an unbooked available/cancelled slot can be deleted. Completed lessons are included in reports but marking completion is reserved for future functionality. Cancelled slots do not block time.
@@ -50,10 +50,12 @@ SQLite is only for local development; PostgreSQL row locks are required for conc
 
 ## API
 
-Every route requires `Authorization: Bearer <supabase_access_token>`. Missing or invalid tokens return 401; authenticated users without an admin profile return 403. Successful JSON is `{ "success": true, "message": "Success", "data": ... }`; validation errors contain `success`, `message`, and field-level `errors`. Lists have `count`, `next`, `previous`, and `results` inside `data`. The slot DELETE returns HTTP 204 without a body.
+The table below lists admin routes. Every route requires `Authorization: Bearer <supabase_access_token>`. Missing or invalid tokens return 401; authenticated users without an admin profile return 403. Successful JSON is `{ "success": true, "message": "Success", "data": ... }`; validation errors contain `success`, `message`, and field-level `errors`. Lists have `count`, `next`, `previous`, and `results` inside `data`. The slot DELETE returns HTTP 204 without a body.
 
 | Route | Methods | Purpose |
 | --- | --- | --- |
+| `/api/me/` | GET | Current active role and name for any linked account |
+| `/api/admin/{instructors or learners}/{id}/account/` | POST, DELETE | Link using the record email or unlink with `?user=<current-user-uuid>` |
 | `/api/admin/dashboard/` | GET | Counts and financial totals |
 | `/api/admin/courses/` | GET, POST | List/create courses |
 | `/api/admin/courses/{id}/` | GET, PUT, PATCH, DELETE | Detail/update/deactivate |

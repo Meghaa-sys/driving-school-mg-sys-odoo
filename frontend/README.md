@@ -1,6 +1,6 @@
 # Drivewise frontend
 
-A React frontend for the existing Django API. It includes admin, instructor, and learner workspaces, plus a read-only preview with sample data.
+A React frontend for the existing Django API. It includes admin, instructor, and learner workspaces.
 
 ## Run locally
 
@@ -16,6 +16,8 @@ A React frontend for the existing Django API. It includes admin, instructor, and
 
    Open `http://127.0.0.1:3000`. Alternatively, run `npm.cmd run build` followed by `npm.cmd run preview` to serve the production build locally.
 
-4. Sign in with an existing Supabase email and password. The frontend determines the workspace by requesting the existing role-protected dashboard endpoints. The Supabase user must have a corresponding `profiles` row; instructors and learners must also have the matching `user_id` on their instructor or learner row. Account creation and linking are not exposed by the existing APIs.
+4. Open `/admin` to sign in with the administrator profile. Instructors and learners use `/`. New users select **Create account**, register with their school email and confirm the email in the same browser.
+5. The administrator checks the record email and selects **Link account** in the instructor or learner list. Registration alone grants no access. Each Auth UUID can have one role. To transfer access, unlink the account first. Unlink before changing a linked email.
+6. Select **Forgot password?** on either sign-in page for recovery. Configure the callback URLs and email delivery described in [deployment](../DEPLOYMENT.md). Use `http://127.0.0.1:3000/` and `http://127.0.0.1:3000/reset-password` for local development.
 
-The preview button does not require credentials and does not write data. Live bookings and account access require the configured backend and Supabase project. PostgreSQL is required for the backend's concurrent-booking guarantees.
+PostgreSQL must point to the same Supabase project as the frontend. SQLite is for isolated backend tests.

@@ -12,6 +12,7 @@ def exception_handler(exc, context):
 
 class EnvelopeMixin:
     def finalize_response(self, request, response, *args, **kwargs):
+        response['Cache-Control'] = 'private, no-store'
         if isinstance(response, Response) and response.status_code < 400 and response.status_code != 204:
             response.data = {'success': True, 'message': 'Success', 'data': response.data}
         return super().finalize_response(request, response, *args, **kwargs)
