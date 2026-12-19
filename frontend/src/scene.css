@@ -1,0 +1,25 @@
+.drive-scene {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 72%;
+  overflow: visible;
+  pointer-events: none;
+}
+.drive-scene .wisps { animation: drift 22s ease-in-out infinite alternate }
+.drive-scene .flock { animation: soar 12s ease-in-out infinite alternate }
+.drive-scene .moving-rail { animation: pass 4s linear infinite }
+.drive-scene .lane { animation: road 1s linear infinite }
+.drive-scene .moving-brush { animation: pass 2.25s linear infinite }
+.drive-scene .chassis { animation: suspension .82s ease-in-out infinite alternate }
+.drive-scene .driving { animation: cruise 8s ease-in-out infinite alternate }
+.drive-scene .spokes { animation: revolve .855s linear infinite }
+.drive-scene.paused * { animation-play-state: paused }
+@keyframes drift { from {transform:translateX(-45px)} to {transform:translateX(64px)} }
+@keyframes soar { from {transform:translate(-26px,9px)} to {transform:translate(56px,-23px)} }
+@keyframes pass { to { transform:translateX(-720px) } }
+@keyframes road { to { stroke-dashoffset:250 } }
+@keyframes suspension { from {transform:translateY(-1.5px)} to {transform:translateY(1.5px)} }
+@keyframes cruise { from {transform:translateX(-34px)} to {transform:translateX(39px)} }
+@keyframes revolve { to {transform:rotate(360deg)} }

@@ -31,6 +31,7 @@ class Course(models.Model):
 class Instructor(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user_id = models.UUIDField(null=True, blank=True, unique=True)
+    self_link_blocked = models.BooleanField(default=False, editable=False)
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=30)
     email = models.EmailField(blank=True)
@@ -41,6 +42,7 @@ class Instructor(models.Model):
 class Learner(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user_id = models.UUIDField(null=True, blank=True, unique=True)
+    self_link_blocked = models.BooleanField(default=False, editable=False)
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=30)
     email = models.EmailField(blank=True)

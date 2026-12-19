@@ -6,6 +6,7 @@ import jwt
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework.exceptions import ValidationError
 
 from .models import Course, Instructor, Learner, Profile
 
@@ -39,6 +40,68 @@ class AccountTests(TestCase):
         response = self.manager.get('/api/me/')
         self.assertEqual(response.data['data']['role'], 'admin')
         self.assertIn('no-store', response['Cache-Control'])
+
+    @patch('school.accounts.confirmed_user')
+    def test_verified_first_sign_in_and_repeat_login(self, confirmed):
+        for record, role in [(self.teacher, 'instructor'), (self.student, 'learner')]:
+            uid = confirmed.return_value = uuid.uuid4()
+            client = self.as_user(uid, email=record.email.upper())
+            self.assertEqual(client.get('/api/me/').status_code, 403)
+            response = client.post('/api/me/', {'role': role}, format='json')
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data['data'], {'name': record.name, 'role': role})
+            confirmed.assert_called_with(record.email.upper())
+            record.refresh_from_db()
+            self.assertEqual(record.user_id, uid)
+            self.assertEqual(client.get('/api/me/').status_code, 200)
+            self.assertEqual(client.post('/api/me/', {'role': role}).status_code, 200)
+            self.assertEqual(client.get(f'/api/{role}/dashboard/').status_code, 200)
+            self.assertEqual(client.get('/api/admin/dashboard/').status_code, 403)
+            other = 'learner' if role == 'instructor' else 'instructor'
+            self.assertEqual(client.post('/api/me/', {'role': other}).status_code, 403)
+            self.assertEqual(client.get(f'/api/{other}/dashboard/').status_code, 403)
+
+    @patch('school.accounts.confirmed_user')
+    def test_self_link_requires_current_verified_owner_and_matching_role(self, confirmed):
+        uid = uuid.uuid4()
+        client = self.as_user(uid, email=self.student.email)
+        data = {'role': 'learner'}
+        self.assertEqual(APIClient().post('/api/me/', data).status_code, 401)
+        self.assertEqual(client.post('/api/me/', {'role': 'admin'}).status_code, 400)
+        self.assertEqual(self.manager.post('/api/me/', data).status_code, 403)
+        self.assertEqual(self.as_user(uid).post('/api/me/', data).status_code, 403)
+        confirmed.return_value = uuid.uuid4()
+        self.assertEqual(client.post('/api/me/', data).status_code, 403)
+        confirmed.return_value = uid
+        spoofed = {'role': 'instructor', 'email': self.teacher.email, 'user_id': str(uid)}
+        self.assertEqual(client.post('/api/me/', spoofed).status_code, 403)
+        confirmed.assert_called_with(self.student.email)
+        confirmed.side_effect = ValidationError('Unconfirmed email')
+        self.assertEqual(client.post('/api/me/', data).status_code, 403)
+        self.assertFalse(Profile.objects.filter(pk=uid).exists())
+
+    @patch('school.accounts.confirmed_user')
+    def test_block_ambiguous_inactive_or_claimed_records(self, confirmed):
+        uid = confirmed.return_value = uuid.uuid4()
+        client = self.as_user(uid, email=self.teacher.email)
+        for fields in [{'is_active': False}, {'is_active': True, 'user_id': uuid.uuid4()}]:
+            Instructor.objects.filter(pk=self.teacher.pk).update(**fields)
+            self.assertEqual(client.post('/api/me/', {'role': 'instructor'}).status_code, 403)
+        Instructor.objects.filter(pk=self.teacher.pk).update(user_id=None)
+        Instructor.objects.create(name='Duplicate', email=self.teacher.email.upper(), phone='123')
+        self.assertEqual(client.post('/api/me/', {'role': 'instructor'}).status_code, 403)
+        self.assertFalse(Profile.objects.filter(pk=uid).exists())
+
+    @patch('school.accounts.confirmed_user')
+    def test_admin_unlink_prevents_automatic_relink(self, confirmed):
+        uid = confirmed.return_value = uuid.uuid4()
+        client = self.as_user(uid, email=self.student.email)
+        url = f'/api/admin/learners/{self.student.pk}/account/'
+        self.assertEqual(client.post('/api/me/', {'role': 'learner'}).status_code, 200)
+        self.assertEqual(self.manager.delete(url + '?user=' + str(uid)).status_code, 200)
+        self.assertEqual(client.post('/api/me/', {'role': 'learner'}).status_code, 403)
+        self.assertEqual(self.manager.post(url, {'email': self.student.email}).status_code, 200)
+        self.assertEqual(client.get('/api/learner/dashboard/').status_code, 200)
 
     @patch('school.authentication.connection')
     @patch('school.authentication.active_session')

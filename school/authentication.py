@@ -50,10 +50,14 @@ class SupabaseAuthentication(BaseAuthentication):
         except (jwt.PyJWTError, ValueError, TypeError, AttributeError, UnicodeError, OSError):
             raise AuthenticationFailed('Invalid or expired access token.')
         profile = Profile.objects.filter(pk=user_id).first()
-        return (profile if profile else AuthenticatedWithoutProfile(), token)
+        return (profile if profile else AuthenticatedWithoutProfile(user_id, claims.get('email')), token)
 
 class AuthenticatedWithoutProfile:
     is_authenticated = True
+
+    def __init__(self, user_id, email):
+        self.pk = user_id
+        self.email = email
 
 class IsAdmin(BasePermission):
     def has_permission(self, request, view):

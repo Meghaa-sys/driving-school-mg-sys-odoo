@@ -5,7 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .authentication import IsAdmin
+from .authentication import AuthenticatedWithoutProfile, IsAdmin
 from .models import Instructor, Learner, Profile
 from .responses import EnvelopeMixin
 
@@ -29,6 +29,17 @@ def confirmed_user(email):
     return rows[0][0]
 
 
+def link_record(record, role, user_id):
+    # Both callers hold a row lock and have checked the current confirmed email.
+    if Profile.objects.filter(pk=user_id).exists() or any(
+        model.objects.filter(user_id=user_id).exists() for model in RECORDS.values()
+    ):
+        raise ValidationError('That account is already assigned.')
+    Profile.objects.create(id=user_id, role=role, name=record.name, email=record.email)
+    record.user_id = user_id
+    record.save(update_fields=['user_id'])
+
+
 class CurrentAccount(EnvelopeMixin, APIView):
     permission_classes = [IsAuthenticated]
 
@@ -45,6 +56,39 @@ class CurrentAccount(EnvelopeMixin, APIView):
             raise PermissionDenied('Ask your administrator to link or activate your account.')
         return Response({'role': role, 'name': name})
 
+    def post(self, request):
+        """Finish first sign-in using only the session identity and a school-approved role."""
+        role = request.data.get('role') if isinstance(request.data, dict) else None
+        if not isinstance(role, str) or role not in RECORDS:
+            raise ValidationError({'role': 'Choose instructor or learner.'})
+        user = request.user
+        if not isinstance(user, AuthenticatedWithoutProfile):
+            if user.role != role:
+                raise PermissionDenied('This account belongs to a different role.')
+            return self.get(request)
+
+        denied = 'Check your role and school email or contact the school for access.'
+        if not isinstance(user.email, str) or not user.email.strip():
+            raise PermissionDenied(denied)
+        email = user.email.strip()
+        try:
+            with transaction.atomic():
+                # A token can outlive an email change. Check the current Supabase owner.
+                if confirmed_user(email) != user.pk:
+                    raise PermissionDenied(denied)
+                matches = list(RECORDS[role].objects.select_for_update().filter(
+                    email__iexact=email
+                ).order_by('pk')[:2])
+                if len(matches) != 1:
+                    raise PermissionDenied(denied)
+                record = matches[0]
+                if not record.is_active or record.self_link_blocked or record.user_id:
+                    raise PermissionDenied(denied)
+                link_record(record, role, user.pk)
+        except (IntegrityError, ValidationError):
+            raise PermissionDenied(denied)
+        return Response({'role': role, 'name': record.name})
+
 
 class AccountLink(EnvelopeMixin, APIView):
     permission_classes = [IsAdmin]
@@ -58,13 +102,7 @@ class AccountLink(EnvelopeMixin, APIView):
                 if not isinstance(request.data, dict) or request.data.get('email') != record.email:
                     raise ValidationError('The email has changed. Refresh before linking.')
                 user_id = confirmed_user(record.email.strip())
-                if Profile.objects.filter(pk=user_id).exists() or any(
-                    model.objects.filter(user_id=user_id).exists() for model in RECORDS.values()
-                ):
-                    raise ValidationError('That account is already assigned.')
-                Profile.objects.create(id=user_id, role=role, name=record.name, email=record.email)
-                record.user_id = user_id
-                record.save(update_fields=['user_id'])
+                link_record(record, role, user_id)
         except IntegrityError:
             raise ValidationError('Account could not be linked. Refresh and check its assignment.')
         return Response({'linked': True})
@@ -76,5 +114,6 @@ class AccountLink(EnvelopeMixin, APIView):
             raise ValidationError('Account has changed. Refresh before unlinking.')
         Profile.objects.filter(pk=record.user_id, role=role).delete()
         record.user_id = None
-        record.save(update_fields=['user_id'])
+        record.self_link_blocked = True
+        record.save(update_fields=['user_id', 'self_link_blocked'])
         return Response({'linked': False})

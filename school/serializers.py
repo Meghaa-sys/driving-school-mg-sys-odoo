@@ -14,7 +14,7 @@ class CourseSerializer(serializers.ModelSerializer):
 class InstructorSerializer(serializers.ModelSerializer):
     class Meta:
         model = Instructor
-        fields = '__all__'
+        exclude = ['self_link_blocked']
         read_only_fields = ['user_id']
 
 class LearnerSerializer(serializers.ModelSerializer):
@@ -24,7 +24,7 @@ class LearnerSerializer(serializers.ModelSerializer):
     balance = serializers.SerializerMethodField()
     class Meta:
         model = Learner
-        fields = '__all__'
+        exclude = ['self_link_blocked']
         read_only_fields = ['user_id']
     def validate_course(self, value):
         if not value.is_active and (not self.instance or self.instance.course_id != value.id):
