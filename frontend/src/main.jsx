@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Calendar, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Compass, CreditCard, GraduationCap, LayoutDashboard, LifeBuoy, LoaderCircle, LogOut, Menu, MoreHorizontal, Plus, Search, Settings2, ShieldCheck, Sparkles, CircleGauge as SteeringWheel, UserRound, Users, X } from 'lucide-react';
 import './style.css';
 
-const API = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+const API = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')).replace(/\/$/, '');
 const supabase = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY ? createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY) : null;
 const date = new Date();
 const dateStr = d => new Date(d + (String(d).length === 10 ? 'T12:00:00' : '')).toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'});
