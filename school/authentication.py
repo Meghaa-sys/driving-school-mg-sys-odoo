@@ -9,6 +9,15 @@ from .models import Profile
 class SupabaseAuthentication(BaseAuthentication):
     def authenticate_header(self, request): return 'Bearer'
     def authenticate(self, request):
+        if settings.DEV_AUTH_BYPASS:
+            from types import SimpleNamespace
+            from .models import Instructor, Learner
+            role = request.path.strip('/').split('/')[1:2]
+            role = role[0] if role else ''
+            if role in ('admin', 'instructor', 'learner'):
+                model = {'instructor': Instructor, 'learner': Learner}.get(role)
+                record = model.objects.filter(is_active=True).order_by('created_at').first() if model else None
+                return (SimpleNamespace(is_authenticated=True, role=role, pk=None, dev_record=record), None)
         parts = get_authorization_header(request).split()
         if not parts: return None
         if len(parts) != 2 or parts[0].lower() != b'bearer': raise AuthenticationFailed('Invalid Authorization header.')

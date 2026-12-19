@@ -3,6 +3,8 @@ from django.core.exceptions import ImproperlyConfigured
 from .settings import *  # noqa: F403
 
 # Fail closed when a deployment is missing its private configuration.
+if DEV_AUTH_BYPASS:  # noqa: F405
+    raise ImproperlyConfigured('Development authentication bypass must be disabled in production.')
 if SECRET_KEY == 'development-only-change-me' or len(SECRET_KEY) < 50:  # noqa: F405
     raise ImproperlyConfigured('Set a strong DJANGO_SECRET_KEY for production.')
 if DEBUG:  # noqa: F405
