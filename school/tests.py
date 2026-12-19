@@ -1,0 +1,221 @@
+import uuid
+from datetime import timedelta
+from unittest.mock import patch
+import jwt
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+from .models import Profile, Course, Instructor, Learner, LessonSlot, Payment
+
+@override_settings(SUPABASE_URL='https://example.supabase.co', SUPABASE_JWT_ALGORITHM='HS256', SUPABASE_JWT_SECRET='a-test-secret-that-is-long-enough-123')
+class ApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = Profile.objects.create(id=uuid.uuid4(), name='Admin', email='admin@example.com', role='admin')
+        self.course = Course.objects.create(name='Car', fee=1000, duration=45, total_lessons=10)
+        self.instructor = Instructor.objects.create(name='Teacher', phone='123')
+        self.learner = Learner.objects.create(name='Student', phone='456', address='Home', course=self.course, joined_date=timezone.localdate())
+        self.authenticate(self.admin)
+    def authenticate(self, profile):
+        token = jwt.encode({'sub': str(profile.id), 'iss': 'https://example.supabase.co/auth/v1', 'aud': 'authenticated', 'exp': timezone.now() + timedelta(hours=1)}, 'a-test-secret-that-is-long-enough-123', algorithm='HS256')
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+    def test_authentication(self):
+        self.client.credentials()
+        self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer invalid')
+        self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, 401)
+        self.authenticate(self.admin)
+        self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, 200)
+        profile = Profile.objects.create(id=uuid.uuid4(), name='Learner', email='l@example.com', role='learner')
+        self.authenticate(profile)
+        self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, 403)
+    def test_crud(self):
+        r = self.client.post('/api/admin/courses/', {'name':'Bike', 'fee':'500.00', 'duration':30, 'total_lessons':10}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        r = self.client.post('/api/admin/instructors/', {'name':'New instructor','phone':'555'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        r = self.client.post('/api/admin/learners/', {'name':'New student','phone':'123','address':'Home','course':str(self.course.id),'joined_date':'2026-01-01'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        learner_id = r.data['data']['id']
+        r = self.client.patch('/api/admin/learners/' + learner_id + '/', {'phone':'999'}, format='json')
+        self.assertEqual(r.data['data']['phone'], '999')
+        self.assertEqual(self.client.delete('/api/admin/learners/' + learner_id + '/').status_code, 200)
+        self.assertFalse(Learner.objects.get(pk=learner_id).is_active)
+    def test_learner_course_filter(self):
+        r = self.client.get('/api/admin/learners/', {'course': 'invalid-uuid'})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('course', r.data['errors'])
+        r = self.client.get('/api/admin/learners/', {'course': str(self.course.id)})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['data']['count'], 1)
+        r = self.client.get('/api/admin/learners/', {'course': str(uuid.uuid4())})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['data']['count'], 0)
+    def test_slots_and_conflicts(self):
+        slot = {'instructor': str(self.instructor.id), 'lesson_date': '2026-10-10', 'start_time':'10:00', 'end_time':'11:00'}
+        r = self.client.post('/api/admin/slots/', slot, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        slot_id = r.data['data']['id']
+        slot['start_time'] = '10:30'
+        self.assertEqual(self.client.post('/api/admin/slots/', slot, format='json').status_code, 400)
+        path = '/api/admin/slots/' + slot_id + '/assign-learner/'
+        self.assertEqual(self.client.post(path, {'learner': str(self.learner.id)}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(path, {'learner': str(self.learner.id)}, format='json').status_code, 400)
+        other = Instructor.objects.create(name='Other', phone='987')
+        slot['instructor'] = str(other.id)
+        r = self.client.post('/api/admin/slots/', slot, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self.client.post('/api/admin/slots/' + r.data['data']['id'] + '/assign-learner/', {'learner':str(self.learner.id)}, format='json').status_code, 400)
+    def test_payments_and_dashboard(self):
+        payment = {'learner': str(self.learner.id), 'amount':'400.00', 'payment_date': str(timezone.localdate()), 'payment_method':'upi'}
+        r = self.client.post('/api/admin/payments/', payment, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        payment['amount'] = '700.00'
+        self.assertEqual(self.client.post('/api/admin/payments/', payment, format='json').status_code, 400)
+        r = self.client.get('/api/admin/learners/' + str(self.learner.id) + '/payments/')
+        self.assertEqual(r.data['data']['balance'], '600.00')
+        r = self.client.get('/api/admin/dashboard/')
+        self.assertEqual(r.data['data']['total_learners'], 1)
+        self.assertEqual(r.data['data']['total_revenue'], '400')
+        self.assertEqual(r.data['data']['outstanding_fees'], '600')
+
+
+@override_settings(SUPABASE_URL='https://example.supabase.co', SUPABASE_JWT_ALGORITHM='HS256', SUPABASE_JWT_SECRET='a-test-secret-that-is-long-enough-123')
+class InstructorApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.profile = Profile.objects.create(id=uuid.uuid4(), name='Instructor', email='i@example.com', role='instructor')
+        self.instructor = Instructor.objects.create(user_id=self.profile.id, name='Teacher', phone='123')
+        self.other = Instructor.objects.create(name='Other', phone='456')
+        self.course = Course.objects.create(name='Car', fee=1000, duration=45, total_lessons=10)
+        self.learner = Learner.objects.create(name='Student', phone='789', address='Home', course=self.course, instructor=self.instructor, joined_date=timezone.localdate())
+        self.lesson = LessonSlot.objects.create(instructor=self.instructor, learner=self.learner, lesson_date=timezone.localdate(), start_time='10:00', end_time='11:00', status='booked')
+        self.other_lesson = LessonSlot.objects.create(instructor=self.other, learner=self.learner, lesson_date=timezone.localdate(), start_time='12:00', end_time='13:00', status='booked')
+        self.authenticate(self.profile)
+
+    def authenticate(self, profile):
+        token = jwt.encode({'sub': str(profile.id), 'iss': 'https://example.supabase.co/auth/v1', 'aud': 'authenticated', 'exp': timezone.now() + timedelta(hours=1)}, 'a-test-secret-that-is-long-enough-123', algorithm='HS256')
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+
+    def test_authentication_and_permissions(self):
+        self.client.credentials()
+        self.assertEqual(self.client.get('/api/instructor/dashboard/').status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer invalid')
+        self.assertEqual(self.client.get('/api/instructor/dashboard/').status_code, 401)
+        admin = Profile.objects.create(id=uuid.uuid4(), name='Admin', email='a@example.com', role='admin')
+        self.authenticate(admin)
+        self.assertEqual(self.client.get('/api/instructor/dashboard/').status_code, 403)
+        unlinked = Profile.objects.create(id=uuid.uuid4(), name='Unlinked', email='u@example.com', role='instructor')
+        self.authenticate(unlinked)
+        self.assertEqual(self.client.get('/api/instructor/dashboard/').status_code, 403)
+        self.authenticate(self.profile)
+        data = self.client.get('/api/instructor/dashboard/').data['data']
+        self.assertEqual((data['instructor_name'], data['todays_lessons'], data['total_assigned_learners']), ('Teacher', 1, 1))
+
+    def test_lesson_access_and_filters(self):
+        response = self.client.get('/api/instructor/lessons/', {'date': str(timezone.localdate()), 'status': 'booked'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['data']['count'], 1)
+        self.assertEqual(response.data['data']['results'][0]['learner_phone'], '789')
+        self.assertEqual(response.data['data']['results'][0]['course_name'], 'Car')
+        self.assertEqual(self.client.get(f'/api/instructor/lessons/{self.lesson.id}/').status_code, 200)
+        self.assertEqual(self.client.get(f'/api/instructor/lessons/{self.other_lesson.id}/').status_code, 404)
+        self.assertEqual(self.client.patch(f'/api/instructor/lessons/{self.other_lesson.id}/complete/', {}, format='json').status_code, 404)
+        self.assertEqual(self.client.patch(f'/api/instructor/lessons/{self.other_lesson.id}/progress/', {'progress_note': 'x'}, format='json').status_code, 404)
+        self.assertEqual(self.client.get('/api/instructor/lessons/', {'date': 'invalid'}).status_code, 400)
+        self.assertEqual(self.client.get('/api/instructor/lessons/', {'status': 'invalid'}).status_code, 400)
+
+    def test_complete_and_progress(self):
+        path = f'/api/instructor/lessons/{self.lesson.id}/'
+        self.assertEqual(self.client.patch(path + 'progress/', {'progress_note': 'Practised parking.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.patch(path + 'progress/', {'progress_note': 'x', 'status': 'completed'}, format='json').status_code, 400)
+        self.assertEqual(self.client.patch(path + 'complete/', {}, format='json').status_code, 200)
+        self.assertEqual(self.client.patch(path + 'complete/', {}, format='json').status_code, 400)
+        self.lesson.refresh_from_db()
+        self.assertEqual((self.lesson.status, self.lesson.progress_note), ('completed', 'Practised parking.'))
+
+    def test_cannot_modify_admin_records(self):
+        self.assertEqual(self.client.patch(f'/api/admin/learners/{self.learner.id}/', {'name': 'Changed'}, format='json').status_code, 403)
+        self.assertEqual(self.client.post('/api/admin/payments/', {'learner': str(self.learner.id), 'amount': '1'}, format='json').status_code, 403)
+        self.assertEqual(self.client.patch(f'/api/instructor/lessons/{self.lesson.id}/', {'instructor': str(self.other.id)}, format='json').status_code, 405)
+
+
+@override_settings(SUPABASE_URL='https://example.supabase.co', SUPABASE_JWT_ALGORITHM='HS256', SUPABASE_JWT_SECRET='a-test-secret-that-is-long-enough-123')
+class LearnerApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.profile = Profile.objects.create(id=uuid.uuid4(), name='Learner', email='learner@example.com', role='learner')
+        self.course = Course.objects.create(name='Car', fee=1000, duration=45, total_lessons=10)
+        self.instructor = Instructor.objects.create(name='Teacher', phone='123')
+        self.learner = Learner.objects.create(user_id=self.profile.id, name='Student', phone='456', address='Home', course=self.course, joined_date=timezone.localdate())
+        self.other = Learner.objects.create(name='Other', phone='789', address='Home', course=self.course, joined_date=timezone.localdate())
+        self.future = timezone.localdate() + timedelta(days=2)
+        self.slot = LessonSlot.objects.create(instructor=self.instructor, lesson_date=self.future, start_time='10:00', end_time='11:00')
+        self.authenticate(self.profile)
+
+    def authenticate(self, profile):
+        token = jwt.encode({'sub': str(profile.id), 'iss': 'https://example.supabase.co/auth/v1', 'aud': 'authenticated', 'exp': timezone.now() + timedelta(hours=1)}, 'a-test-secret-that-is-long-enough-123', algorithm='HS256')
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+
+    def test_authentication_and_roles(self):
+        self.client.credentials()
+        self.assertEqual(self.client.get('/api/learner/dashboard/').status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer invalid')
+        self.assertEqual(self.client.get('/api/learner/dashboard/').status_code, 401)
+        admin = Profile.objects.create(id=uuid.uuid4(), name='Admin', email='admin2@example.com', role='admin')
+        self.authenticate(admin)
+        self.assertEqual(self.client.get('/api/learner/dashboard/').status_code, 403)
+        unlinked = Profile.objects.create(id=uuid.uuid4(), name='Unlinked', email='unlinked@example.com', role='learner')
+        self.authenticate(unlinked)
+        self.assertEqual(self.client.get('/api/learner/dashboard/').status_code, 403)
+        self.authenticate(self.profile)
+        self.assertEqual(self.client.get('/api/learner/dashboard/').status_code, 200)
+        self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, 403)
+        self.assertEqual(self.client.get('/api/instructor/dashboard/').status_code, 403)
+
+    def test_available_booking_and_conflicts(self):
+        inactive = Instructor.objects.create(name='Inactive', phone='111', is_active=False)
+        hidden = LessonSlot.objects.create(instructor=inactive, lesson_date=self.future, start_time='10:00', end_time='11:00')
+        response = self.client.get('/api/learner/slots/available/', {'date': str(self.future)})
+        self.assertEqual(response.data['data']['count'], 1)
+        self.assertEqual(response.data['data']['results'][0]['id'], str(self.slot.id))
+        self.assertEqual(self.client.get('/api/learner/slots/available/', {'date': 'bad'}).status_code, 400)
+        self.assertEqual(self.client.post(f'/api/learner/slots/{hidden.id}/book/').status_code, 400)
+        path = f'/api/learner/slots/{self.slot.id}/book/'
+        self.assertEqual(self.client.post(path, {'learner': str(self.other.id)}, format='json').status_code, 400)
+        self.assertEqual(self.client.post(path).status_code, 200)
+        self.assertEqual(self.client.post(path).status_code, 400)
+        self.slot.refresh_from_db()
+        self.assertEqual(self.slot.learner_id, self.learner.id)
+        other_instructor = Instructor.objects.create(name='Other teacher', phone='222')
+        overlap = LessonSlot.objects.create(instructor=other_instructor, lesson_date=self.future, start_time='10:30', end_time='11:30')
+        self.assertEqual(self.client.post(f'/api/learner/slots/{overlap.id}/book/').status_code, 400)
+
+    def test_cancel_and_isolation(self):
+        other_slot = LessonSlot.objects.create(instructor=self.instructor, learner=self.other, lesson_date=self.future, start_time='12:00', end_time='13:00', status='booked', progress_note='Private')
+        self.assertEqual(self.client.post(f'/api/learner/slots/{other_slot.id}/cancel/').status_code, 404)
+        self.assertEqual(self.client.post(f'/api/learner/slots/{self.slot.id}/book/').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/learner/slots/{self.slot.id}/cancel/').status_code, 200)
+        self.slot.refresh_from_db()
+        self.assertEqual(self.slot.status, 'cancelled')
+        past = LessonSlot.objects.create(instructor=self.instructor, learner=self.learner, lesson_date=timezone.localdate() - timedelta(days=1), start_time='10:00', end_time='11:00', status='booked')
+        completed = LessonSlot.objects.create(instructor=self.instructor, learner=self.learner, lesson_date=self.future, start_time='14:00', end_time='15:00', status='completed')
+        for slot in (past, completed):
+            self.assertEqual(self.client.post(f'/api/learner/slots/{slot.id}/cancel/').status_code, 400)
+        response = self.client.get('/api/learner/lessons/')
+        self.assertNotIn(str(other_slot.id), [item['id'] for item in response.data['data']['results']])
+        self.assertEqual(self.client.get('/api/learner/lessons/', {'status': 'invalid'}).status_code, 400)
+
+    def test_progress_and_payments(self):
+        LessonSlot.objects.create(instructor=self.instructor, learner=self.learner, lesson_date=self.future, start_time='12:00', end_time='13:00', status='completed', progress_note='Good progress')
+        Payment.objects.create(learner=self.learner, amount=400, payment_date=timezone.localdate(), payment_method='upi')
+        Payment.objects.create(learner=self.other, amount=100, payment_date=timezone.localdate(), payment_method='cash')
+        dashboard = self.client.get('/api/learner/dashboard/').data['data']
+        self.assertEqual((dashboard['completed_lessons'], dashboard['remaining_lessons']), (1, 9))
+        self.assertEqual(dashboard['outstanding_balance'], '600.00')
+        progress = self.client.get('/api/learner/progress/').data['data']
+        self.assertEqual(progress['notes'][0]['progress_note'], 'Good progress')
+        payments = self.client.get('/api/learner/payments/').data['data']
+        self.assertEqual(len(payments['payments']), 1)
+        self.assertEqual(self.client.post('/api/learner/payments/', {'amount': '1'}, format='json').status_code, 405)
+        self.assertEqual(self.client.patch('/api/learner/progress/', {'progress_note': 'Changed'}, format='json').status_code, 405)
