@@ -1,205 +1,153 @@
 BEGIN;
 
--- Keeps updated_at current whenever a row is modified.
-CREATE OR REPLACE FUNCTION set_updated_at()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+-- 1. updated_at auto-maintenance on every table that has the column
+CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger AS $$
 BEGIN
-    NEW.updated_at := now();
-    RETURN NEW;
-END;
-$$;
+  NEW.updated_at := now();
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
 
-DO $$ DECLARE
-    table_name TEXT;
+DO $$
+DECLARE t text;
 BEGIN
-    FOREACH table_name IN ARRAY ARRAY[
-        'roles','permissions','users','enquiries','followups','learners',
-        'learner_documents','guardians','courses','enrollments','vehicles',
-        'vehicle_maintenance','instructors','instructor_shifts','instructor_leaves',
-        'lessons','attendance','lesson_reports','learning_materials','mock_questions',
-        'mock_attempts','skill_assessments','licence_applications','rto_tests',
-        'payments','invoices','invoice_items','payroll_runs','payroll_lines',
-        'notifications','audit_logs','settings'
-    ]
-    LOOP
-        EXECUTE format(
-            'DROP TRIGGER IF EXISTS set_updated_at ON %I',
-            table_name
-        );
-        EXECUTE format(
-            'CREATE TRIGGER set_updated_at BEFORE UPDATE ON %I
-             FOR EACH ROW EXECUTE FUNCTION set_updated_at()',
-            table_name
-        );
-    END LOOP;
+  FOR t IN
+    SELECT table_name FROM information_schema.columns
+    WHERE table_schema = 'public' AND column_name = 'updated_at'
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_%I_updated_at ON %I', t, t);
+    EXECUTE format(
+      'CREATE TRIGGER trg_%I_updated_at BEFORE UPDATE ON %I
+       FOR EACH ROW EXECUTE FUNCTION set_updated_at()', t, t);
+  END LOOP;
 END $$;
 
--- Derives licence dates from the learner licence issue date.
-CREATE OR REPLACE FUNCTION set_licence_dates()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+-- 2. Block booking when the enrollment has no lessons left
+CREATE OR REPLACE FUNCTION check_entitlement() RETURNS trigger AS $$
+DECLARE remaining int;
 BEGIN
-    IF NEW.ll_issue_date IS NULL THEN
-        NEW.test_eligible_date := NULL;
-        NEW.ll_expiry_date := NULL;
-    ELSE
-        NEW.test_eligible_date := NEW.ll_issue_date + 30;
-        NEW.ll_expiry_date := (NEW.ll_issue_date + INTERVAL '6 months')::date;
+  IF NEW.status = 'booked' THEN
+    SELECT lessons_total - lessons_used INTO remaining
+    FROM enrollments WHERE id = NEW.enrollment_id;
+    IF remaining IS NULL OR remaining <= 0 THEN
+      RAISE EXCEPTION 'No lessons remaining in this enrollment. Extra lessons must be billed first.';
     END IF;
-    RETURN NEW;
-END;
-$$;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS set_licence_dates ON licence_applications;
-CREATE TRIGGER set_licence_dates
-BEFORE INSERT OR UPDATE ON licence_applications
-FOR EACH ROW EXECUTE FUNCTION set_licence_dates();
+DROP TRIGGER IF EXISTS trg_lessons_entitlement ON lessons;
+CREATE TRIGGER trg_lessons_entitlement
+  BEFORE INSERT ON lessons
+  FOR EACH ROW EXECUTE FUNCTION check_entitlement();
 
--- Prevents active lessons from overlapping maintenance or instructor leave.
-CREATE OR REPLACE FUNCTION check_lesson_blockers()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+-- 3. Lesson cannot overlap vehicle maintenance or instructor leave
+CREATE OR REPLACE FUNCTION check_lesson_availability() RETURNS trigger AS $$
 BEGIN
-    IF NEW.status NOT IN ('booked', 'attended', 'completed') THEN
-        RETURN NEW;
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM vehicle_maintenance vm
-        WHERE vm.vehicle_id = NEW.vehicle_id
-          AND tstzrange(vm.start_at, vm.end_at, '[)') && tstzrange(NEW.start_at, NEW.end_at, '[)')
-    ) THEN
-        RAISE EXCEPTION 'lesson overlaps vehicle maintenance'
-            USING ERRCODE = '23P01';
-    END IF;
-
-    IF EXISTS (
-        SELECT 1 FROM instructor_leaves il
-        WHERE il.instructor_id = NEW.instructor_id
-          AND tstzrange(il.from_at, il.to_at, '[)') && tstzrange(NEW.start_at, NEW.end_at, '[)')
-    ) THEN
-        RAISE EXCEPTION 'lesson overlaps instructor leave'
-            USING ERRCODE = '23P01';
-    END IF;
-
+  IF NEW.status NOT IN ('booked','attended','completed') THEN
     RETURN NEW;
-END;
-$$;
+  END IF;
+  IF EXISTS (SELECT 1 FROM vehicle_maintenance m
+             WHERE m.vehicle_id = NEW.vehicle_id
+               AND tstzrange(m.start_at, m.end_at) && tstzrange(NEW.start_at, NEW.end_at)) THEN
+    RAISE EXCEPTION 'Vehicle is under maintenance during this time.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM instructor_leaves l
+             WHERE l.instructor_id = NEW.instructor_id
+               AND tstzrange(l.from_at, l.to_at) && tstzrange(NEW.start_at, NEW.end_at)) THEN
+    RAISE EXCEPTION 'Instructor is on leave during this time.';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS check_lesson_blockers ON lessons;
-CREATE TRIGGER check_lesson_blockers
-BEFORE INSERT OR UPDATE ON lessons
-FOR EACH ROW EXECUTE FUNCTION check_lesson_blockers();
+DROP TRIGGER IF EXISTS trg_lessons_availability ON lessons;
+CREATE TRIGGER trg_lessons_availability
+  BEFORE INSERT OR UPDATE OF start_at, end_at, vehicle_id, instructor_id, status ON lessons
+  FOR EACH ROW EXECUTE FUNCTION check_lesson_availability();
 
--- Allows attendance only when the assigned instructor performs the scan.
-CREATE OR REPLACE FUNCTION check_attendance_instructor()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+-- 4. QR attendance: only the assigned instructor, marks lesson attended, consumes a lesson
+CREATE OR REPLACE FUNCTION on_attendance_insert() RETURNS trigger AS $$
+DECLARE l lessons%ROWTYPE;
+BEGIN
+  SELECT * INTO l FROM lessons WHERE id = NEW.lesson_id FOR UPDATE;
+  IF l.instructor_id <> NEW.scanned_by AND NEW.method = 'qr' THEN
+    RAISE EXCEPTION 'Only the assigned instructor can scan attendance for this lesson.';
+  END IF;
+  IF l.status <> 'booked' THEN
+    RAISE EXCEPTION 'Lesson is not in booked status (current: %).', l.status;
+  END IF;
+  UPDATE lessons SET status = 'attended' WHERE id = NEW.lesson_id;
+  UPDATE enrollments SET lessons_used = lessons_used + 1 WHERE id = l.enrollment_id;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_attendance_insert ON attendance;
+CREATE TRIGGER trg_attendance_insert
+  BEFORE INSERT ON attendance
+  FOR EACH ROW EXECUTE FUNCTION on_attendance_insert();
+
+-- 5. Late cancellation consumes a lesson (fires once, on the status change only)
+CREATE OR REPLACE FUNCTION on_late_cancel() RETURNS trigger AS $$
+BEGIN
+  IF NEW.status = 'late_cancelled' AND OLD.status IS DISTINCT FROM 'late_cancelled' THEN
+    UPDATE enrollments
+       SET lessons_used = lessons_used + 1,
+           lessons_penalised = lessons_penalised + 1
+     WHERE id = NEW.enrollment_id;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_lessons_late_cancel ON lessons;
+CREATE TRIGGER trg_lessons_late_cancel
+  AFTER UPDATE OF status ON lessons
+  FOR EACH ROW EXECUTE FUNCTION on_late_cancel();
+
+-- 6. cancel_lesson(): decides cancelled vs late_cancelled from the settings table
+CREATE OR REPLACE FUNCTION cancel_lesson(p_lesson_id uuid) RETURNS lesson_status AS $$
 DECLARE
-    assigned_instructor UUID;
+  l lessons%ROWTYPE;
+  hrs numeric;
+  new_status lesson_status;
 BEGIN
-    SELECT l.instructor_id INTO assigned_instructor
-    FROM lessons l WHERE l.id = NEW.lesson_id;
+  SELECT * INTO l FROM lessons WHERE id = p_lesson_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Lesson not found.'; END IF;
+  IF l.status <> 'booked' THEN
+    RAISE EXCEPTION 'Only booked lessons can be cancelled (current: %).', l.status;
+  END IF;
+  SELECT COALESCE((value #>> '{}')::numeric, 3) INTO hrs FROM settings WHERE key = 'cancellation_hours';
+  hrs := COALESCE(hrs, 3);
+  IF now() > l.start_at - make_interval(hours => hrs::int) THEN
+    new_status := 'late_cancelled';
+  ELSE
+    new_status := 'cancelled';
+  END IF;
+  UPDATE lessons SET status = new_status, cancelled_at = now() WHERE id = p_lesson_id;
+  RETURN new_status;
+END $$ LANGUAGE plpgsql;
 
-    IF assigned_instructor IS NULL THEN
-        RAISE EXCEPTION 'attendance lesson not found';
-    END IF;
-    IF NEW.scanned_by <> assigned_instructor THEN
-        RAISE EXCEPTION 'only the lesson assigned instructor can record attendance';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS check_attendance_instructor ON attendance;
-CREATE TRIGGER check_attendance_instructor
-BEFORE INSERT OR UPDATE ON attendance
-FOR EACH ROW EXECUTE FUNCTION check_attendance_instructor();
-
--- Blocks bookings when an enrolment has no lessons remaining.
-CREATE OR REPLACE FUNCTION check_lesson_capacity()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
-DECLARE
-    remaining INT;
+-- 7. Generic audit trigger for sensitive tables
+CREATE OR REPLACE FUNCTION audit_row() RETURNS trigger AS $$
 BEGIN
-    SELECT e.lessons_total - e.lessons_used
-    INTO remaining
-    FROM enrollments e
-    WHERE e.id = NEW.enrollment_id;
+  INSERT INTO audit_logs (action, entity, entity_id, before, after)
+  VALUES (
+    TG_OP, TG_TABLE_NAME,
+    COALESCE((to_jsonb(NEW)->>'id'), (to_jsonb(OLD)->>'id'))::uuid,
+    CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD) END,
+    CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) END
+  );
+  RETURN COALESCE(NEW, OLD);
+END $$ LANGUAGE plpgsql;
 
-    IF remaining IS NULL THEN
-        RAISE EXCEPTION 'lesson enrollment not found';
-    END IF;
-    IF remaining <= 0 THEN
-        RAISE EXCEPTION 'enrollment has no lessons remaining';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS check_lesson_capacity ON lessons;
-CREATE TRIGGER check_lesson_capacity
-BEFORE INSERT ON lessons
-FOR EACH ROW EXECUTE FUNCTION check_lesson_capacity();
-
--- Converts cancelled lessons to late_cancelled inside the cancellation window
--- and consumes one lesson only for a late cancellation.
-CREATE OR REPLACE FUNCTION handle_lesson_cancellation()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
-DECLARE
-    cancellation_hours NUMERIC;
-    cancellation_setting JSONB;
+DO $$
+DECLARE t text;
 BEGIN
-    IF TG_OP = 'UPDATE'
-       AND NEW.status IN ('cancelled', 'late_cancelled')
-       AND OLD.status NOT IN ('cancelled', 'late_cancelled') THEN
-        SELECT s.value INTO cancellation_setting
-        FROM settings s WHERE s.key = 'cancellation_hours';
-
-        IF cancellation_setting IS NOT NULL THEN
-            BEGIN
-                cancellation_hours := CASE
-                    WHEN jsonb_typeof(cancellation_setting) = 'number'
-                    THEN (cancellation_setting #>> '{}')::numeric
-                    ELSE (cancellation_setting->>'cancellation_hours')::numeric
-                END;
-            EXCEPTION WHEN invalid_text_representation THEN
-                cancellation_hours := 3;
-            END;
-        ELSE
-            cancellation_hours := 3;
-        END IF;
-
-        IF NEW.start_at - now() < (cancellation_hours * INTERVAL '1 hour') THEN
-            NEW.status := 'late_cancelled';
-            NEW.cancelled_at := now();
-            UPDATE enrollments
-            SET lessons_used = lessons_used + 1,
-                lessons_penalised = lessons_penalised + 1
-            WHERE id = NEW.enrollment_id;
-        ELSE
-            NEW.status := 'cancelled';
-            NEW.cancelled_at := now();
-        END IF;
-    ELSIF TG_OP = 'UPDATE'
-          AND NEW.status IN ('cancelled', 'late_cancelled')
-          AND OLD.status IN ('cancelled', 'late_cancelled')
-          AND NEW.cancelled_at IS NULL THEN
-        NEW.cancelled_at := now();
-    END IF;
-
-    IF TG_OP = 'INSERT' AND NEW.status = 'late_cancelled' THEN
-        NEW.cancelled_at := COALESCE(NEW.cancelled_at, now());
-        UPDATE enrollments
-        SET lessons_used = lessons_used + 1,
-            lessons_penalised = lessons_penalised + 1
-        WHERE id = NEW.enrollment_id;
-    END IF;
-
-    RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS handle_lesson_cancellation ON lessons;
-CREATE TRIGGER handle_lesson_cancellation
-BEFORE INSERT OR UPDATE ON lessons
-FOR EACH ROW EXECUTE FUNCTION handle_lesson_cancellation();
+  FOREACH t IN ARRAY ARRAY['payments','attendance','learners','invoices']
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_%I_audit ON %I', t, t);
+    EXECUTE format(
+      'CREATE TRIGGER trg_%I_audit AFTER INSERT OR UPDATE OR DELETE ON %I
+       FOR EACH ROW EXECUTE FUNCTION audit_row()', t, t);
+  END LOOP;
+END $$;
 
 COMMIT;
