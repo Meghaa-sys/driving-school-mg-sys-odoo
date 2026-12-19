@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -7,10 +8,10 @@ from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from school.models import LessonSlot
+from school.models import LearnerInsight, LessonSlot
 from school.responses import EnvelopeMixin
 from .permissions import IsInstructor
-from .serializers import LessonFilterSerializer, LessonSerializer, ProgressSerializer
+from .serializers import InsightSerializer, LessonFilterSerializer, LessonSerializer, ProgressSerializer
 
 
 class Dashboard(EnvelopeMixin, APIView):
@@ -33,7 +34,9 @@ class LessonViewSet(EnvelopeMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = LessonSerializer
 
     def get_queryset(self):
-        qs = LessonSlot.objects.filter(instructor=self.instructor).select_related('learner__course')
+        notes = LearnerInsight.objects.filter(instructor=self.instructor, learner_id=OuterRef('learner_id'))
+        qs = (LessonSlot.objects.filter(instructor=self.instructor)
+              .select_related('learner__course').annotate(insight=Subquery(notes.values('note'))))
         if self.action == 'list':
             params = LessonFilterSerializer(data=self.request.query_params)
             params.is_valid(raise_exception=True)
@@ -54,6 +57,22 @@ class LessonViewSet(EnvelopeMixin, viewsets.ReadOnlyModelViewSet):
             lesson.status = 'completed'
             lesson.save(update_fields=['status', 'updated_at'])
         return Response(self.get_serializer(lesson).data)
+
+    @action(detail=True, methods=['patch'])
+    @transaction.atomic
+    def insight(self, request, pk=None):
+        lesson = get_object_or_404(self.get_queryset().select_for_update(of=('self',)), pk=pk)
+        if not lesson.learner_id or lesson.status not in ('booked', 'completed'):
+            raise ValidationError('Choose a booked or completed lesson.')
+        serializer = InsightSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        note = serializer.validated_data['insight']
+        pair = {'instructor': self.instructor, 'learner_id': lesson.learner_id}
+        if note:
+            LearnerInsight.objects.update_or_create(**pair, defaults={'note': note})
+        else:
+            LearnerInsight.objects.filter(**pair).delete()
+        return Response({'insight': note or None})
 
     @action(detail=True, methods=['patch'])
     def progress(self, request, pk=None):

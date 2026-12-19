@@ -1,4 +1,4 @@
-# Drivewise frontend
+# First Gear frontend
 
 A React frontend for the existing Django API. It includes admin, instructor, and learner workspaces.
 

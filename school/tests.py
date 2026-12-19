@@ -134,6 +134,53 @@ class InstructorApiTests(TestCase):
         self.lesson.refresh_from_db()
         self.assertEqual((self.lesson.status, self.lesson.progress_note), ('completed', 'Practised parking.'))
 
+    def test_insights_follow_the_learner_across_lessons(self):
+        base = '/api/instructor/lessons/'
+        path = f'{base}{self.lesson.pk}/insight/'
+        self.lesson.status = 'completed'
+        self.lesson.progress_note = 'Good start.'
+        self.lesson.save()
+        response = self.client.patch(path, {'insight': '  Practise clutch control.  '}, format='json')
+        self.assertEqual(response.status_code, 200)
+        next_lesson = LessonSlot.objects.create(
+            instructor=self.instructor, learner=self.learner, status='booked',
+            lesson_date=timezone.localdate() + timedelta(days=2), start_time='10:00', end_time='11:00')
+        next_path = f'{base}{next_lesson.pk}/'
+        self.assertEqual(self.client.get(next_path).data['data']['insight'], 'Practise clutch control.')
+        self.client.patch(next_path + 'insight/', {'insight': 'Hill starts'}, format='json')
+        rows = self.client.get(base).data['data']['results']
+        self.assertEqual([row['insight'] for row in rows], ['Hill starts', 'Hill starts'])
+        self.assertEqual(rows[0]['progress_note'], 'Good start.')
+        self.client.patch(path, {'insight': '  '}, format='json')
+        self.assertIsNone(self.client.get(next_path).data['data']['insight'])
+
+    def test_insights_are_private_and_limited_to_own_lessons(self):
+        base = '/api/instructor/lessons/'
+        path = f'{base}{self.lesson.pk}/insight/'
+        note = {'insight': 'Clutch control'}
+        self.assertEqual(self.client.patch(path, note, format='json').status_code, 200)
+        for data in [{}, {'insight': 'x' * 1001}, {**note, 'learner_id': str(uuid.uuid4())}]:
+            self.assertEqual(self.client.patch(path, data, format='json').status_code, 400)
+        other_path = f'{base}{self.other_lesson.pk}/'
+        self.assertEqual(self.client.patch(other_path + 'insight/', note, format='json').status_code, 404)
+        for status in ['available', 'cancelled']:
+            self.lesson.status = status
+            if status == 'available':
+                self.lesson.learner = None
+            self.lesson.save()
+            self.assertEqual(self.client.patch(path, note, format='json').status_code, 400)
+        second = Profile.objects.create(id=uuid.uuid4(), name='Other', email='o@example.com', role='instructor')
+        self.other.user_id = second.pk
+        self.other.save()
+        self.authenticate(second)
+        self.assertIsNone(self.client.get(other_path).data['data']['insight'])
+        student = Profile.objects.create(id=uuid.uuid4(), name='Student', email='s@example.com', role='learner')
+        self.learner.user_id = student.pk
+        self.learner.save()
+        self.authenticate(student)
+        self.assertEqual(self.client.patch(path, note, format='json').status_code, 403)
+        self.assertNotIn('insight', self.client.get('/api/learner/lessons/').data['data']['results'][0])
+
     def test_cannot_modify_admin_records(self):
         self.assertEqual(self.client.patch(f'/api/admin/learners/{self.learner.id}/', {'name': 'Changed'}, format='json').status_code, 403)
         self.assertEqual(self.client.post('/api/admin/payments/', {'learner': str(self.learner.id), 'amount': '1'}, format='json').status_code, 403)

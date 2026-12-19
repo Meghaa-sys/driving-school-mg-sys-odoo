@@ -12,25 +12,7 @@
   padding: clamp(28px, 4vw, 74px);
   background: linear-gradient(168deg, #b3dfdb 1%, #d3eae0 33%, #fff0c9 60%, #ffd796);
 }
-.scene-top {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.login-left .brand { font-size: 27px; letter-spacing: -.065em }
-.motion-control {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  color: #17433f;
-  background: #ffffff54;
-  width: 40px;
-  height: 40px;
-  border: 1px solid #ffffff78;
-  transition: background .25s, transform .25s;
-}
-.motion-control:hover { background: #ffffffa3; transform: scale(1.08) }
+.login-left .brand { position: relative; font-size: 27px; letter-spacing: -.065em }
 .login-left h1 {
   position: relative;
   font-size: clamp(52px, min(6.6vw, 10svh), 126px);
@@ -39,7 +21,6 @@
   letter-spacing: -.072em;
   margin-top: clamp(32px, 7.5svh, 115px);
   font-weight: 800;
-  animation: enter .8s ease-out both;
 }
 .login-left h1 em {
   font: italic 1.17em/.95 Georgia, serif;
@@ -55,7 +36,6 @@
 }
 .login-form {
   width: min(100%, 410px);
-  animation: enter .65s .08s both;
 }
 .login-form h2 {
   font-size: clamp(32px, 3.2vw, 46px);
@@ -70,9 +50,7 @@
   color: var(--muted);
   line-height: 1.5;
 }
-.login-form form { animation: enter .42s both }
 .login-form .role-choice {
-  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 5px;
@@ -80,17 +58,6 @@
   border-radius: 14px;
   margin: 0 0 26px;
 }
-.role-choice::before {
-  content: '';
-  position: absolute;
-  inset: 5px 50% 5px 5px;
-  background: #fff;
-  border: 1px solid #e0e8e2;
-  border-radius: 10px;
-  box-shadow: 0 2px 6px #0a332914;
-  transition: transform .35s cubic-bezier(.22,.8,.24,1.13);
-}
-.role-choice.instructor::before { transform: translateX(100%) }
 .login-form .role-choice label {
   position: relative;
   padding: 12px 0;
@@ -101,10 +68,13 @@
   cursor: pointer;
   font-size: 14px;
   color: #5b716c;
-  transition: color .22s;
   border-radius: 10px;
 }
-.role-choice label:has(:checked) { color: var(--green) }
+.role-choice label:has(:checked) {
+  color: var(--green);
+  background: #fff;
+  box-shadow: inset 0 0 0 1px #e0e8e2;
+}
 .role-choice label:has(:focus-visible) { outline: 2px solid var(--green) }
 .role-choice input { opacity: 0; position: absolute; width: 1px; height: 1px; margin: 0 }
 .auth-field { margin-bottom: 21px }
@@ -120,7 +90,6 @@
   color: #77908a;
   border: 1px solid #d7e1dc;
   border-radius: 12px;
-  transition: box-shadow .22s, border-color .22s;
 }
 .auth-input:focus-within {
   color: var(--green);
@@ -155,7 +124,6 @@
   font-size: 16px;
   gap: 12px;
 }
-.login-form .button:hover svg:not(.spin) { transform: translateX(4px) }
 .auth-label button, .auth-links button, .resend {
   padding: 0;
   background: none;
@@ -184,7 +152,6 @@
   .login-left .brand { font-size: 21px; gap: 7px }
   .login-left .brand svg { width: 32px; height: 32px }
   .login-left h1 { display: none }
-  .motion-control { width: 33px; height: 33px }
   .login-left .drive-scene { height: 108% }
   .login-right { padding: 28px 6% 32px; flex: 1 }
   .login-form > p { margin: 8px 0 20px; font-size: 14px }
@@ -194,7 +161,4 @@
   .login-form .button { height: 49px }
   .auth-links { margin-top: 20px }
   .login-note { margin-top: 23px }
-}
-@media(prefers-reduced-motion: reduce) {
-  .motion-control { display: none }
 }

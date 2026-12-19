@@ -55,6 +55,19 @@ class Learner(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     class Meta: db_table = 'learners'
 
+class LearnerInsight(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    instructor = models.ForeignKey(Instructor, on_delete=models.PROTECT)
+    learner = models.ForeignKey(Learner, on_delete=models.PROTECT)
+    note = models.CharField(max_length=1000)
+
+    class Meta:
+        db_table = 'learner_insights'
+        constraints = [
+            models.UniqueConstraint(fields=['instructor', 'learner'], name='one_insight_per_instructor_learner')
+        ]
+
+
 class LessonSlot(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     instructor = models.ForeignKey(Instructor, on_delete=models.PROTECT, related_name='slots')

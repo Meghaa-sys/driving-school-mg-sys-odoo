@@ -6,19 +6,17 @@ function Wheel({x}) {
     <circle r="34" fill="#14292b"/>
     <circle r="26" fill="#0c2021"/>
     <circle r="22" fill="#dbded2"/>
-    <g className="spokes">
-      {Array.from({length: 8}, (_, i) =>
-        <path key={i} transform={`rotate(${i * 45})`} d="M-6-17 Q0-20 6-17 L2-8H-2Z" fill="#384d4e"/>)}
-    </g>
+    {Array.from({length: 8}, (_, i) =>
+      <path key={i} transform={`rotate(${i * 45})`} d="M-6-17 Q0-20 6-17 L2-8H-2Z" fill="#384d4e"/>)}
     <circle r="6" fill="#889c98"/><circle r="3" fill="#fbf4dc"/>
   </g>;
 }
 
 function Car() {
-  return <g className="driving">
+  return <g transform="translate(169 375)">
     <ellipse cx="187" cy="154" rx="189" ry="9" fill="#081f24" opacity=".64"/>
     <path d="M14 90H357V120H14Z" fill="#0a2225"/>
-    <g className="chassis">
+    <g>
       {/* Roof sign, body panels and the dark inner wheel arches. */}
       <path d="M132 19L137 -7Q137 -11 142 -11H173Q178 -11 178 -6L183 19Z" fill="#fffbea" stroke="#233a3c" strokeWidth="3"/>
       <path d="M151 -5V10H164" fill="none" stroke="#df4326" strokeWidth="5"/>
@@ -51,8 +49,8 @@ function Pines({x, y, scale, count, color}) {
   </g>;
 }
 
-export function DriveScene({paused = false}) {
-  return <svg className={`drive-scene${paused ? ' paused' : ''}`} viewBox="0 0 720 620" aria-hidden="true" preserveAspectRatio="xMidYMax meet">
+export function DriveScene() {
+  return <svg className="drive-scene" viewBox="0 0 720 620" aria-hidden="true" preserveAspectRatio="xMidYMax meet">
     <defs>
       <linearGradient id="paint" x2="0" y2="1">
         <stop stopColor="#ffad57"/><stop offset=".5" stopColor="#ff722d"/><stop offset="1" stopColor="#d54a19"/>
@@ -73,12 +71,12 @@ export function DriveScene({paused = false}) {
     </defs>
     <circle cx="542" cy="172" r="105" fill="#ffdc89" opacity=".2"/>
     <circle cx="542" cy="172" r="83" fill="url(#sun)"/>
-    <g className="wisps" fill="#fffbee" opacity=".86">
+    <g fill="#fffbee" opacity=".86">
       <path d="M274 174Q301 168 315 169Q332 149 360 163Q385 127 420 162Q449 158 457 168L544 174Z"/>
       <path d="M-30 120Q0 112 20 112Q37 94 59 110Q103 69 127 108Q149 104 163 114L254 120Z"/>
       <path d="M548 100L617 94Q630 80 649 87Q681 49 710 89L802 100Z"/>
     </g>
-    <g className="flock" stroke="#295454" fill="none" strokeWidth="2.7" strokeLinecap="round">
+    <g stroke="#295454" fill="none" strokeWidth="2.7" strokeLinecap="round">
       <path d="M343 83q12 0 17 8q4-10 13-12M379 62q9 0 13 6q3-8 11-9M407 90q7 0 10 5q1-5 8-7"/>
     </g>
     <path fill="#a2c0b5" d="M-700 292L-40 172L5 195L80 155L207 245L249 225L330 267L451 185L492 206L614 126L670 176L799 110L1410 334V355H-700Z"/>
@@ -103,11 +101,11 @@ export function DriveScene({paused = false}) {
     <Pines x={674} y={441} count={10} scale={2.35} color="#103f40"/>
     <path fill="#83a85d" d="M-720 432L0 412L129 389L235 420L424 436L566 408L767 385L1410 410V514H-720Z"/>
     <path fill="#e7c66e" d="M-720 487L94 433L228 472L437 449L525 469L690 424L1410 460V517H-720Z"/>
-    <g className="moving-rail">{[-1,0,1,2].map(i=><use key={i} href="#rail" x={i*720}/>)}</g>
+    {[-1,0,1].map(i=><use key={i} href="#rail" x={i*720}/>)}
     <path fill="#33494c" d="M-720 502H1440V620H-720Z"/>
     <path stroke="#f8db92" strokeWidth="5" d="M-720 508H1440M-720 594H1440"/>
-    <path className="lane" stroke="#fff6dc" strokeWidth="8" strokeDasharray="134 116" d="M-720 563H1440"/>
-    <g transform="translate(169 375)"><Car/></g>
-    <g className="moving-brush">{[-1,0,1,2].map(i=><use key={i} href="#brush" x={i*720}/>)}</g>
+    <path stroke="#fff6dc" strokeWidth="8" strokeDasharray="134 116" d="M-720 563H1440"/>
+    <Car/>
+    {[-1,0,1].map(i=><use key={i} href="#brush" x={i*720}/>)}
   </svg>;
 }

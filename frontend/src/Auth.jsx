@@ -177,8 +177,8 @@ export function AuthGate({children, request, Shell}) {
     function denied(event) {
       if (event.detail === account.session.access_token) logout('Access ended. Please sign in again.');
     }
-    window.addEventListener('drivewise:denied', denied);
-    return () => window.removeEventListener('drivewise:denied', denied);
+    window.addEventListener('firstgear:denied', denied);
+    return () => window.removeEventListener('firstgear:denied', denied);
   }, [account]);
 
   async function submit(event) {
@@ -263,10 +263,10 @@ export function AuthGate({children, request, Shell}) {
       mode === 'forgot' ? 'Enter your email to request a password reset.' :
       mode === 'resend' ? 'Enter the email you used to create your account.' :
       newPassword ? 'Choose a new password of at least 12 characters.' :
-      admin ? 'Sign in to manage your school.' : 'Sign in to your Drivewise account.'}</p>
+      admin ? 'Sign in to manage your school.' : 'Sign in to your First Gear account.'}</p>
     <form key={mode} onSubmit={submit}>
       {!admin && (mode === 'signin' || mode === 'register') &&
-        <div className={'role-choice ' + role} role="radiogroup" aria-label="Account type">
+        <div className="role-choice" role="radiogroup" aria-label="Account type">
           {[[ 'learner', GraduationCap, 'Learner' ], [ 'instructor', CarFront, 'Instructor' ]].map(([id, Icon, title]) =>
             <label key={id}>
               <input type="radio" name="role" value={id} disabled={busy} checked={role === id} onChange={()=>{setRole(id); setError('')}}/>

@@ -137,6 +137,32 @@ td b{color:#456362;font-size:13px}
 .row-actions{display:flex;gap:8px;justify-content:flex-end}
 .row-actions button{font-size:12px;color:#566e6b;font-weight:700;background:#f6f8f5;border-radius:6px;padding:7px 9px}
 .row-actions button:hover{background:#f6f8f5}
+.insight-cell { min-width: 155px; max-width: 250px }
+.insight-button {
+  display: block;
+  width: 100%;
+  padding: 4px 0;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.insight-button span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.insight-button b { color: var(--green); font-size: 12px }
+.insight-button:hover b { text-decoration: underline }
+.lesson-person .insight-button span { -webkit-line-clamp: 1 }
+.lesson-person .insight-button b { display: none }
+.lesson-person .insight-button:hover { text-decoration: underline }
+.insight-editor textarea { line-height: 1.5 }
+.insight-editor p { margin-top: 8px }
 .pagination{display:flex;justify-content:space-between;align-items:center;color:#58716c;font-size:12px;padding:18px 0 0}
 .pagination div{display:flex;gap:10px;align-items:center}
 .pagination button{display:flex;align-items:center;gap:4px;color:#566e6b;background:#f6f8f5;padding:8px;border-radius:6px;font-size:12px}
@@ -187,7 +213,7 @@ td b{color:#456362;font-size:13px}
 .metric>strong{font-size:22px}
 .bottom-panels{grid-template-columns:1fr}
 }
-@media(max-width:900px){.sidebar{transform:translateX(-100%);transition:transform .2s}
+@media(max-width:900px){.sidebar{transform:translateX(-100%)}
 .sidebar.open{transform:translateX(0)}
 .main{margin-left:0}
 .hamburger,.mobile-close{display:grid}
@@ -243,8 +269,6 @@ td b{color:#456362;font-size:13px}
 body { background: #f4f7f4; color: var(--ink) }
 button:focus-visible { outline: 3px solid #e49246; outline-offset: 3px }
 input:focus, select:focus, textarea:focus { border-color: var(--green) !important; box-shadow: 0 0 0 3px #086c521a }
-button, button svg { transition: color .2s, background-color .2s, transform .25s, box-shadow .25s }
-button:active:not(:disabled) { transform: scale(.975) }
 .brand { color: #103e38; font-weight: 800; letter-spacing: -.065em; font-size: 24px }
 .brand svg { flex-shrink: 0 }
 .heading-dot { color: var(--orange) }
@@ -252,7 +276,7 @@ button:active:not(:disabled) { transform: scale(.975) }
 .side-top { align-items: center }
 .workspace { background: #f8faf6; padding: 14px 11px }
 .nav-item { font-size: 14px; padding: 14px; margin: 4px 0; border-radius: 12px }
-.nav-item:hover, .quick-panel button:hover { color: var(--green); transform: translateX(3px) }
+.nav-item:hover, .quick-panel button:hover { color: var(--green) }
 .nav-item.selected { background: var(--green); color: white; box-shadow: 0 4px 10px #11645316 }
 .nav-dot { background: #ffc179 }
 .workspace-icon, .quick-icon, .avatar, .note-icon, .empty>span { background: var(--mint); color: var(--green) }
@@ -260,15 +284,13 @@ button:active:not(:disabled) { transform: scale(.975) }
 .avatar.a2 { background: #dfebfa; color: #305c80 }
 .avatar.a3 { background: #f8efc7; color: #765820 }
 .profile { padding: 18px 5px 9px; color: var(--ink) }
-.profile:hover svg { color: var(--green); transform: translateX(3px) }
+.profile:hover svg { color: var(--green) }
 .eyebrow, .nav-caption { color: #50706a; font-size: 10px }
 .topbar { background: #ffffffbf; backdrop-filter: blur(12px) }
 .section-heading h1 { font-weight: 800; font-size: clamp(27px,2.4vw,38px); color: var(--ink) }
 .section-heading p, .table-heading p, .panel-title p { font-size: 14px; color: var(--muted); line-height: 1.5 }
 .panel, .metric { border-radius: 18px; box-shadow: 0 4px 16px #24453505 }
 .panel h2 { font-size: 19px; color: var(--ink) }
-.metric { transition: transform .28s, box-shadow .28s }
-.metric:hover { transform: translateY(-4px); box-shadow: 0 10px 28px #16493610 }
 .metric-icon { background: #daf5e8; color: #126852; flex-shrink: 0 }
 .metric-icon.peach { background: #ffead9; color: #ae4718 }
 .metric-icon.blue { background: #e5efff; color: #365e97 }
@@ -294,7 +316,7 @@ button:active:not(:disabled) { transform: scale(.975) }
 }
 .welcome-card h2 { font-size: 20px }
 .welcome-card button { padding: 0; display: flex; gap: 8px; align-items: center; margin-top: 10px; background: none; color: var(--green); font-size: 13px; font-weight: 700 }
-.welcome-card button:hover svg, .inline-link:hover svg, .text-button:hover svg { transform: translateX(4px) }
+.welcome-card button:hover, .inline-link:hover, .text-button:hover { text-decoration: underline }
 .insight { background: #103e38; display: flex; align-items: flex-start; flex-direction: column; justify-content: center; gap: 10px }
 .insight .eyebrow { color: #b3ded2; margin: 0 }
 .insight h2 { color: white; font-size: 25px; overflow-wrap: anywhere; max-width: 100% }
@@ -305,22 +327,14 @@ button:active:not(:disabled) { transform: scale(.975) }
 .row-actions button:hover, .button.secondary:hover, .pagination button:enabled:hover { background: #d9eee2 }
 .button { border-radius: 11px; font-size: 14px; padding: 12px 17px }
 .button.primary { background: var(--green); box-shadow: 0 5px 12px #0b5c4414 }
-.button.primary:hover:not(:disabled) { background: #084f42; transform: translateY(-2px); box-shadow: 0 8px 18px #0b5c4430 }
-tbody tr { transition: background .2s }
+.button.primary:hover:not(:disabled) { background: #084f42 }
 tbody tr:hover { background: #f7faf7 }
 .search-box input, .filter-control, .modal-body input, .modal-body select, .modal-body textarea { font-size: 14px }
 .error-box, .form-error { background: #fff1ee; color: #933c27 }
-.overlay { background: #061f1c70; backdrop-filter: blur(6px); animation: fade .18s both }
-.modal, .toast { animation: enter .3s both }
+.overlay { background: #061f1c70 }
 .modal { border-radius: 22px }
 .modal-head { background: #f7faf7 }
 .toast { background: var(--ink); max-width: min(400px,90vw) }
-.content, .section-heading, .metric, .dashboard-grid, .big-panel, .lesson-row, .note-card { animation: enter .46s cubic-bezier(.2,.76,.28,1) backwards }
-.metric:nth-child(2), .lesson-row:nth-child(2) { animation-delay: .06s }
-.metric:nth-child(3), .lesson-row:nth-child(3) { animation-delay: .12s }
-.metric:nth-child(4), .lesson-row:nth-child(4), .dashboard-grid { animation-delay: .18s }
-@keyframes enter { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: none } }
-@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
 @media (min-width: 651px) and (max-width: 1050px) {
   .metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .progress-metrics { grid-template-columns: repeat(3,minmax(0,1fr)) }
