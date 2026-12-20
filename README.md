@@ -1,6 +1,6 @@
-# Driving School Admin API
+# First Gear driving school management
 
-A small Django REST API. Supabase Auth signs users in; this server verifies their access tokens and checks the local profile role. All application database operations go through Django.
+See the [project overview](PROJECT_OVERVIEW.md), [React frontend setup](frontend/README.md) and [production deployment guide](DEPLOYMENT.md). Administrators sign in through Supabase at `/admin`. Learners and instructors register at `/register` with their name, email and chosen password. They sign in immediately without email confirmation. Returning users sign in at `/`. To connect school data, an administrator verifies the person and uses **Link registration** on the matching record with the code from their overview. **Reset password** ends their previous session. Previously linked Supabase users can still sign in at `/existing`. All application database operations go through Django.
 
 ## Setup (PowerShell)
 
@@ -25,9 +25,9 @@ python manage.py seed_courses
 python manage.py runserver
 ```
 
-The command checks that the Auth UUID and verified email match before granting admin access. It will not overwrite an existing profile. The seed command adds examples only if a course name is absent. The Refresher example is one ?700 lesson, because a course requires a total lesson count; create another enrollment to track another lesson.
+The command checks that the Auth UUID and verified email match before granting admin access. It will not overwrite an existing profile. The seed command adds examples only if a course name is absent. The Refresher example is one ₹700 lesson, because a course requires a total lesson count; create another enrollment to track another lesson.
 
-Django creates the six application tables through migrations. Supabase can expose public-schema tables via its Data API: enable RLS and deny direct `anon` and `authenticated` access to these tables, or place them in a schema not exposed by the Data API. Use a backend database role with the necessary permissions. Never put the database password, JWT secret, or service-role key in Next.js. Production deployments must use HTTPS, a strong secret, `DEBUG=False`, restrictive hosts and CORS origins, and a production WSGI/ASGI server.
+Django creates the eight application tables through migrations. Supabase can expose public-schema tables via its Data API: enable RLS and deny direct `anon` and `authenticated` access to these tables, or place them in a schema not exposed by the Data API. Use a backend database role with the necessary permissions. Never put the database password, JWT secret, or service-role key in frontend code. Production deployments must use HTTPS, a strong secret, `DEBUG=False`, restrictive hosts and CORS origins, and a production WSGI/ASGI server.
 
 ## Local tests
 
@@ -41,10 +41,10 @@ SQLite is only for local development; PostgreSQL row locks are required for conc
 
 ## Relationships and behavior
 
-- Profiles use the Supabase Auth UUID. Each role has its own API. Administrators link verified users from the instructor and learner lists. Deactivation blocks access immediately on the next API request.
+- Profiles use a school-generated UUID for direct access or a Supabase Auth UUID for linked accounts. Each role has its own API. Administrators link verified users from the instructor and learner lists. Deactivation blocks access immediately on the next API request.
 - Each learner belongs to a course and can have an assigned instructor. Each slot belongs to an instructor and may reference a learner. Each payment belongs to a learner. Foreign keys protect history; deleting a course, instructor or learner via the API deactivates it.
 - `duration` is minutes per lesson. A learner's balance is their current course fee minus their payments. Fee or course changes that would make existing payments exceed the fee are rejected. Revenue and outstanding include inactive learners, preserving historical amounts.
-- A slot is created available; only available slots can be edited or assigned. Cancel preserves it, including any learner; only an unbooked available/cancelled slot can be deleted. Completed lessons are included in reports but marking completion is reserved for future functionality. Cancelled slots do not block time.
+- A slot is created available; only available slots can be edited or assigned. Cancel preserves it, including any learner; only an unbooked available/cancelled slot can be deleted. Bookings must start in the future. Administrators and assigned instructors can mark a booked lesson complete once it ends. Course transfers are blocked while a learner has booked or completed lessons. Cancelled slots do not block time.
 - PostgreSQL transactions lock instructor rows when creating/editing slots, learner rows when booking, and course and learner rows for payment/fee changes. Adjacent slots are allowed; overlapping slots are rejected. These guarantees assume all writes use this API, not direct SQL or Supabase's Data API.
 - Dashboard today's lessons counts booked lessons today; upcoming counts booked lessons after today; completed counts all completed records. Dates use `TIME_ZONE`.
 
@@ -55,7 +55,7 @@ The table below lists admin routes. Every route requires `Authorization: Bearer 
 | Route | Methods | Purpose |
 | --- | --- | --- |
 | `/api/me/` | GET | Current active role and name for any linked account |
-| `/api/admin/{instructors or learners}/{id}/account/` | POST, DELETE | Link using the record email or unlink with `?user=<current-user-uuid>` |
+| `/api/admin/{instructors or learners}/{id}/account/` | PATCH, POST, DELETE | Set or reset a school password with PATCH. Link using the record email or unlink with `?user=<current-user-uuid>` |
 | `/api/admin/dashboard/` | GET | Counts and financial totals |
 | `/api/admin/courses/` | GET, POST | List/create courses |
 | `/api/admin/courses/{id}/` | GET, PUT, PATCH, DELETE | Detail/update/deactivate |
@@ -69,6 +69,7 @@ The table below lists admin routes. Every route requires `Authorization: Bearer 
 | `/api/admin/slots/` | GET, POST | List/create; filters `date`, `instructor`, `status` |
 | `/api/admin/slots/{id}/` | GET, PUT, PATCH, DELETE | Detail/edit/delete unbooked |
 | `/api/admin/slots/{id}/assign-learner/` | POST | Assign `{ "learner": "uuid" }` |
+| `/api/admin/slots/{id}/complete/` | PATCH | Complete an ended booking with `{}` |
 | `/api/admin/slots/{id}/cancel/` | POST | Preserve and cancel |
 | `/api/admin/payments/` | GET, POST | List/create; filters `learner`, `payment_method` |
 | `/api/admin/payments/{id}/` | GET | Detail |
@@ -76,7 +77,9 @@ The table below lists admin routes. Every route requires `Authorization: Bearer 
 
 ## Examples
 
-After logging in with Supabase Auth, Next.js can obtain its user's access token and send it to Django (the publishable Supabase key used for Auth is separate from server secrets):
+For payment creation, send an `Idempotency-Key` UUID for each new instalment. Reuse that UUID and the same payment details when retrying. A successful retry returns the existing payment.
+
+After logging in with Supabase Auth, the React client can obtain its user's access token and send it to Django (the publishable Supabase key used for Auth is separate from server secrets):
 
 ```js
 const { data: { session } } = await supabase.auth.getSession();
@@ -86,7 +89,7 @@ const response = await fetch('http://localhost:8000/api/admin/learners/', {
 const body = await response.json();
 ```
 
-Example request bodies (supply real UUIDs):
+Replace the sample UUIDs and use a future lesson date in these examples.
 
 ```http
 POST /api/admin/learners/

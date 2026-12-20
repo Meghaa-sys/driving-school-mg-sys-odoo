@@ -7,5 +7,7 @@ db.sqlite3
 
 frontend/node_modules/
 frontend/dist/
-frontend/.env.local
-.env.production
+**/.env.*
+!**/.env.example
+!.env.production.example
+*.log

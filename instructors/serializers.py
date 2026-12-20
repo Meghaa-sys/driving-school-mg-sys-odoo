@@ -30,7 +30,7 @@ class InsightSerializer(serializers.Serializer):
 
 
 class ProgressSerializer(serializers.Serializer):
-    progress_note = serializers.CharField(allow_blank=True, trim_whitespace=False)
+    progress_note = serializers.CharField(allow_blank=True, max_length=4000, trim_whitespace=False)
 
     def validate(self, attrs):
         if set(self.initial_data) != {'progress_note'}:

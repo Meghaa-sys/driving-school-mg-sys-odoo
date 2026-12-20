@@ -134,6 +134,22 @@ td{font-size:13px;color:#506863;padding:15px 12px;border-bottom:1px solid #e1eae
 td b{color:#456362;font-size:13px}
 .person{display:flex;align-items:center;gap:9px}
 .person .avatar{width:32px;height:32px}
+.slot-instructor { display: block; margin-left: 41px; color: var(--muted); font-size: 12px }
+.instructor-roster { margin-bottom: 18px }
+.instructor-roster .panel-title, .instructor-roster .pagination { flex-wrap: wrap; gap: 12px }
+.instructor-roster .panel-title { margin-bottom: 16px }
+.roster-row { display: flex; gap: 12px; align-items: center; border-top: 1px solid #e1eae5; padding: 13px 0; font-size: 13px }
+.roster-row div { min-width: 0; overflow-wrap: anywhere }
+.roster-row div:last-child { margin-left: auto; text-align: right; flex-shrink: 0; max-width: 48% }
+.roster-row small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px }
+.booking-hint, .instructor-roster > p { font-size: 13px; color: var(--muted); margin-top: 14px; line-height: 1.5 }
+.booking-hint [role="status"] { margin-top: 8px; padding: 10px; border-radius: 8px; background: #fff3d9; color: #765820 }
+.modal-body .form-grid label { min-width: 0 }
+@media (max-width: 480px) {
+  .roster-row .avatar { display: none }
+}
+.table-heading:has(input[type="date"]) { flex-wrap: wrap }
+.filter-group:has(input[type="date"]) { flex-wrap: wrap }
 .row-actions{display:flex;gap:8px;justify-content:flex-end}
 .row-actions button{font-size:12px;color:#566e6b;font-weight:700;background:#f6f8f5;border-radius:6px;padding:7px 9px}
 .row-actions button:hover{background:#f6f8f5}
@@ -355,6 +371,74 @@ tbody tr:hover { background: #f7faf7 }
   .lesson-row { gap: 7px }
   .lesson-row .avatar { display: none }
   .modal-body input, .modal-body select, .modal-body textarea { font-size: 16px }
+}
+.course-booking {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 18px;
+  margin-bottom: 20px;
+  align-items: start;
+}
+.course-booking .panel { min-width: 0 }
+.course-booking .panel-title { flex-wrap: wrap; margin-bottom: 18px }
+.course-options { display: grid; gap: 12px }
+.course-option {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  padding: 16px;
+  border: 1px solid #dae7de;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+button.course-option:hover { border-color: var(--green) }
+.course-option.selected { background: #edf8f1; border-color: var(--green) }
+.course-heading, .course-facts, .course-selected, .booking-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.course-heading { justify-content: space-between; font-size: 16px; flex-wrap: wrap }
+.course-heading b, .course-selected { color: var(--green) }
+.course-facts, .course-description, .booking-time small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.course-facts { flex-wrap: wrap }
+.course-facts svg:nth-of-type(2) { margin-left: 6px }
+.course-selected { font-weight: 700; font-size: 13px }
+.booking-date { display: grid; justify-items: end; gap: 8px }
+.booking-time { justify-content: space-between; padding: 16px 0; border-top: 1px solid #e1eae5 }
+.booking-time > div { display: grid; gap: 5px; overflow-wrap: anywhere; font-size: 14px }
+.booking-time strong { color: var(--ink); font-size: 16px }
+.booking-time .button { padding: 11px 15px }
+.booking-fee { margin-top: 14px }
+.refresh-slots { margin-top: 12px }
+.course-booking .pagination { flex-wrap: wrap; gap: 10px }
+@media (max-width: 1050px) {
+  .course-booking { grid-template-columns: minmax(0, 1fr) }
+  .course-options { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)) }
+}
+@media (max-width: 480px) {
+  .booking-date { justify-items: start }
+  .booking-time { flex-wrap: wrap }
+  .course-booking .modal-actions { flex-wrap: wrap }
+}
+.demo-controls { display: flex; align-items: center; gap: 12px; color: var(--green); font-size: 13px; font-weight: 700 }
+.demo-controls small { display: block; color: var(--muted); font-weight: 400 }
+.demo-controls select { border: 1px solid #c4dfd3; background: var(--mint); border-radius: 9px; padding: 8px; cursor: pointer }
+.demo-controls select { max-width: 180px }
+@media (max-width: 750px), (min-width: 901px) and (max-width: 1030px) {
+  .topbar:has(.demo-controls) .breadcrumbs, .top-actions:has(.demo-controls) .avatar { display: none }
+}
+@media (max-width: 520px) {
+  .topbar:has(.demo-controls select + select) { height: auto; padding-block: 10px }
+  .demo-controls:has(select + select) { display: grid; grid-template-columns: auto minmax(0, 145px); gap: 5px 10px }
+  .demo-controls:has(select + select) span { grid-row: span 2 }
+  .demo-controls select { min-width: 0 }
 }
 @media(prefers-reduced-motion: reduce) {
   *, *::before, *::after {

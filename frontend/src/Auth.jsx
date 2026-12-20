@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createClient} from '@supabase/supabase-js';
-import {ArrowRight, CarFront, Eye, EyeOff, GraduationCap, LoaderCircle, LockKeyhole, Mail, ShieldCheck} from 'lucide-react';
+import {ArrowRight, CarFront, Eye, EyeOff, GraduationCap, LoaderCircle, LockKeyhole, Mail, ShieldCheck, UserRound} from 'lucide-react';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -8,12 +8,10 @@ const client = url && key ? createClient(url, key, {auth: {flowType: 'pkce'}}) :
 const entry = () => window.location.pathname.split('/')[1];
 const resetPath = '/reset-password';
 const resetCallback = location.pathname === resetPath && new URLSearchParams(location.search).has('code');
-const titles = {
-  resend: 'Resend verification email',
-  signin: 'Sign in', register: 'Sign up', forgot: 'Reset password', reset: 'Set new password',
-};
+const titles = {signin: 'Sign in', register: 'Create account', forgot: 'Reset password', reset: 'Set new password'};
+const schoolSessionKey = 'firstgear.school.session';
 const go = path => window.history.replaceState(null, '', path);
-const emailActions = ['register', 'resend', 'forgot'];
+const emailActions = ['forgot'];
 
 function rateLimit(error, mode) {
   const delay = /(?:after|in|every|for|wait)\s+(\d+)\s+seconds?\b/i.exec(error.message || '');
@@ -29,15 +27,15 @@ function rateLimit(error, mode) {
 
 export function AuthGate({children, request, Shell}) {
   const [account, setAccount] = useState(null);
-  const [checking, setChecking] = useState(Boolean(client));
+  const [school] = useState(() => !['admin', 'reset-password', 'existing'].includes(entry()));
+  const [checking, setChecking] = useState(() => school ? Boolean(sessionStorage.getItem(schoolSessionKey)) : Boolean(client));
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState('signin');
+  const [mode, setMode] = useState(entry() === 'register' ? 'register' : 'signin');
   const [role, setRole] = useState(entry() === 'instructor' ? 'instructor' : 'learner');
   const [visible, setVisible] = useState(false);
-  const [error, setError] = useState(client ? '' : 'Sign-in is unavailable. Please contact the school.');
+  const [error, setError] = useState(school || client ? '' : 'Sign-in is unavailable. Please contact the school.');
   const [retryLogout, setRetryLogout] = useState(null);
   const [message, setMessage] = useState('');
-  const [address, setAddress] = useState('');
   const [limits, setLimits] = useState({});
   const [now, setNow] = useState(Date.now);
   const group = emailActions.includes(mode) ? 'email' : mode;
@@ -67,6 +65,7 @@ export function AuthGate({children, request, Shell}) {
   const recovery = useRef(resetCallback);
 
   function change(next) {
+    if (school && next !== mode) go(next === 'register' ? '/register' : '/');
     setVisible(false);
     setMode(next);
     setError('');
@@ -74,12 +73,30 @@ export function AuthGate({children, request, Shell}) {
   }
 
   async function logout(reason = '', scope = 'local') {
+    if (school) {
+      const token = sessionStorage.getItem(schoolSessionKey);
+      sessionStorage.removeItem(schoolSessionKey);
+      version.current++;
+      setAccount(null);
+      setChecking(false);
+      change('signin');
+      go('/');
+      setError(reason);
+      if (token && !reason) {
+        setBusy(true);
+        try { await request('/api/auth/sign-out/', token, 'POST', {}); }
+        catch (e) {
+          if (e.status !== 401) setError('Signed out locally. Server sign-out could not be confirmed.');
+        } finally { setBusy(false); }
+      }
+      return;
+    }
     version.current++;
     setAccount(null);
     setChecking(false);
     setBusy(true);
     recovery.current = false;
-    go(admin ? '/admin' : '/');
+    go(admin ? '/admin' : '/existing');
     change('signin');
     setError(reason);
     try {
@@ -101,9 +118,9 @@ export function AuthGate({children, request, Shell}) {
       try {
         profile = await request('/api/me/', session.access_token);
       } catch (e) {
-        // The email callback opens at /. Metadata only suggests which school record to check.
-        const selected = expected.current || session.user.user_metadata?.signup_role;
-        if (current !== version.current || e.status !== 403 || admin ||
+        // Existing Supabase users must still match a verified school record.
+        const selected = expected.current || session.user?.user_metadata?.signup_role;
+        if (current !== version.current || e.status !== 403 || admin || school ||
             !['instructor', 'learner'].includes(selected)) throw e;
         profile = await request('/api/me/', session.access_token, 'POST', {role: selected});
       }
@@ -136,6 +153,11 @@ export function AuthGate({children, request, Shell}) {
   }
 
   useEffect(() => {
+    if (school) {
+      const token = sessionStorage.getItem(schoolSessionKey);
+      if (token) verify({access_token:token, direct:true}, true);
+      return () => { version.current++; };
+    }
     if (!client) return;
     // Keep Supabase calls outside its auth state callback and discard stale checks.
     let timer;
@@ -183,7 +205,7 @@ export function AuthGate({children, request, Shell}) {
 
   async function submit(event) {
     event.preventDefault();
-    if (busy || pending.current || !client || limit?.until > Date.now()) return;
+    if (busy || pending.current || (!school && !client) || limit?.until > Date.now()) return;
     const form = new FormData(event.currentTarget);
     const email = form.get('email')?.trim();
     const password = form.get('password');
@@ -192,14 +214,15 @@ export function AuthGate({children, request, Shell}) {
     setMessage('');
     pending.current = true;
     try {
-      if (mode === 'resend') {
-        const {error} = await client.auth.resend({
-          type: 'signup', email, options: {emailRedirectTo: location.origin + '/'},
-        });
-        if (error) throw error;
-        pause('email');
-        change('signin');
-        setMessage('If verification is pending, check your inbox and spam folder. Open the newest link in this browser.');
+      if (school) {
+        const registering = mode === 'register';
+        const payload = {role, email, password};
+        if (registering) payload.name = form.get('name').trim();
+        const {access_token, ...profile} = await request(
+          registering ? '/api/auth/register/' : '/api/auth/sign-in/', null, 'POST', payload);
+        sessionStorage.setItem(schoolSessionKey, access_token);
+        expected.current = profile.role;
+        setAccount({...profile,session:{access_token,direct:true}});
       } else if (mode === 'forgot') {
         const {error} = await client.auth.resetPasswordForEmail(email, {redirectTo: location.origin + resetPath});
         if (error) throw error;
@@ -210,19 +233,6 @@ export function AuthGate({children, request, Shell}) {
         if (error) throw error;
         await logout('', 'global');
         setMessage('Password updated. Sign in with your new password.');
-      } else if (mode === 'register') {
-        expected.current = role;
-        const {data, error} = await client.auth.signUp({
-          email, password, options: {emailRedirectTo: location.origin + '/', data: {signup_role: role}},
-        });
-        if (error) throw error;
-        if (data.session) {
-          await verify(data.session, true);
-        } else {
-          pause('email');
-          change('signin');
-          setMessage('Check your inbox and spam folder. Open the verification link in this browser to finish signing up.');
-        }
       } else {
         expected.current = admin ? 'admin' : role;
         const {data, error} = await client.auth.signInWithPassword({email, password});
@@ -235,10 +245,7 @@ export function AuthGate({children, request, Shell}) {
         pause(group, result.seconds, result.message);
         if (result.email && group !== 'email') pause('email', result.seconds, result.message);
       }
-      else if (e.code === 'email_not_confirmed') {
-        change('resend');
-        setError('Verify your email before signing in. You can request another link below.');
-      }
+      else if (school) setError([400,403,409].includes(e.status) ? e.message : 'Could not connect. Please try again.');
       else if (e.code === 'email_address_not_authorized' || /error sending|not authorized to send/i.test(e.message || ''))
         setError('The school email service could not send the link. Please contact the school.');
       else if (mode === 'signin') setError('Sign-in failed. Check your email, password and email verification.');
@@ -256,37 +263,43 @@ export function AuthGate({children, request, Shell}) {
   </Shell>;
   if (checking) return <div className="loading" role="status"><LoaderCircle className="spin" size={20}/> Checking your session…</div>;
   if (account) return children(account, () => logout());
-  const newPassword = mode === 'register' || mode === 'reset';
+  const registering = mode === 'register';
+  const newPassword = mode === 'reset' || registering;
   return <Shell>
-    <h2>{mode === 'signin' ? admin ? 'Admin sign in' : 'Welcome back' : mode === 'register' ? 'Create account' : titles[mode]}</h2>
-    <p>{mode === 'register' ? 'Use the email on your school record to sign up.' :
-      mode === 'forgot' ? 'Enter your email to request a password reset.' :
-      mode === 'resend' ? 'Enter the email you used to create your account.' :
+    <h2>{mode === 'signin' ? admin ? 'Admin sign in' : 'Welcome back' : titles[mode]}</h2>
+    <p>{mode === 'forgot' ? 'Enter your email to request a password reset.' :
+      registering ? 'Choose your role and create your own password.' :
       newPassword ? 'Choose a new password of at least 12 characters.' :
-      admin ? 'Sign in to manage your school.' : 'Sign in to your First Gear account.'}</p>
-    <form key={mode} onSubmit={submit}>
-      {!admin && (mode === 'signin' || mode === 'register') &&
+      admin ? 'Sign in to manage your school.' : school ? 'Sign in with your First Gear email and password.' : 'Sign in with your existing Supabase account.'}</p>
+    <form key={mode + ':' + role} autoComplete="off" onSubmit={submit}>
+      {!admin && (mode === 'signin' || registering) &&
         <div className="role-choice" role="radiogroup" aria-label="Account type">
           {[[ 'learner', GraduationCap, 'Learner' ], [ 'instructor', CarFront, 'Instructor' ]].map(([id, Icon, title]) =>
             <label key={id}>
-              <input type="radio" name="role" value={id} disabled={busy} checked={role === id} onChange={()=>{setRole(id); setError('')}}/>
+              <input type="radio" name="role" value={id} disabled={busy} checked={role === id} onChange={()=>{setRole(id); change(mode)}}/>
               <Icon size={19}/>{title}
             </label>)}
         </div>}
+      {registering && <div className="auth-field">
+        <label htmlFor="name">Full name</label>
+        <div className="auth-input"><UserRound size={18}/>
+          <input id="name" type="text" name="name" maxLength={150} autoComplete="off" placeholder="Enter your full name" required />
+        </div>
+      </div>}
       {mode !== 'reset' && <div className="auth-field">
         <label htmlFor="email">Email address</label>
         <div className="auth-input"><Mail size={18}/>
-          <input id="email" type="email" name="email" value={address} onChange={e=>setAddress(e.target.value)} autoComplete="username" placeholder="you@example.com" required />
+          <input id="email" type="email" name="email" autoComplete="off" placeholder="Enter your email" required />
         </div>
       </div>}
-      {mode !== 'forgot' && mode !== 'resend' && <div className="auth-field">
+      {mode !== 'forgot' && <div className="auth-field">
         <div className="auth-label">
-          <label htmlFor="password">{newPassword ? 'New password' : 'Password'}</label>
-          {mode === 'signin' && <button type="button" disabled={busy} onClick={()=>change('forgot')}>Forgot password?</button>}
+          <label htmlFor="password">{registering ? 'Create password' : newPassword ? 'New password' : 'Password'}</label>
+          {!school && mode === 'signin' && <button type="button" disabled={busy} onClick={()=>change('forgot')}>Forgot password?</button>}
         </div>
         <div className="auth-input"><LockKeyhole size={18}/>
           <input id="password" name="password" type={visible ? 'text' : 'password'}
-            minLength={newPassword ? 12 : undefined} autoComplete={newPassword ? 'new-password' : 'current-password'}
+            minLength={newPassword ? 12 : undefined} maxLength={school ? 256 : undefined} autoComplete={newPassword ? 'new-password' : 'off'}
             placeholder={newPassword ? 'At least 12 characters' : 'Enter your password'} required />
           <button type="button" aria-label={visible ? 'Hide password' : 'Show password'} onClick={()=>setVisible(!visible)}>
             {visible ? <EyeOff size={18}/> : <Eye size={18}/>}
@@ -298,18 +311,20 @@ export function AuthGate({children, request, Shell}) {
       {remaining > 0 && <p className="auth-message" role="status">
         {limit.message || 'Please check your inbox before requesting another email.'}
       </p>}
-      <button className="button primary" disabled={busy || !client || remaining > 0}>
+      <button className="button primary" disabled={busy || (!school && !client) || remaining > 0}>
         {busy ? 'Please wait…' : remaining > 0 ? `Button available in ${remaining}s` : mode === 'forgot' ? 'Send reset link' : titles[mode]}
         {busy ? <LoaderCircle className="spin" size={19}/> : <ArrowRight size={19}/>}
       </button>
     </form>
-    {mode === 'signin' ? !admin && <>
-      <div className="auth-links">Don’t have an account? <button disabled={busy} onClick={()=>change('register')}>Sign up</button></div>
-      <button className="resend" disabled={busy} onClick={()=>change('resend')}>Resend verification email</button>
-    </> : <div className="auth-links">
-      {mode === 'register' && 'Already have an account? '}
-      <button disabled={busy} onClick={()=>mode === 'reset' ? logout() : change('signin')}>{mode === 'register' ? 'Sign in' : 'Back to sign in'}</button>
+    {school && <div className="auth-links">
+      {registering ? 'Already have an account?' : 'New to First Gear?'}
+      <button type="button" disabled={busy} onClick={()=>change(registering ? 'signin' : 'register')}>
+        {registering ? 'Sign in' : 'Create account'}
+      </button>
     </div>}
-    <div className="login-note"><ShieldCheck size={15}/> Secure sign-in with Supabase</div>
+    {!school && mode !== 'signin' && <div className="auth-links">
+      <button disabled={busy} onClick={()=>mode === 'reset' ? logout() : change('signin')}>Back to sign in</button>
+    </div>}
+    <div className="login-note"><ShieldCheck size={15}/> {school ? 'School sign-in' : 'Secure sign-in with Supabase'}</div>
   </Shell>;
 }

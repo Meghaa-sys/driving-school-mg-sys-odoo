@@ -11,13 +11,30 @@ class CourseSerializer(serializers.ModelSerializer):
         model = Course
         fields = '__all__'
 
-class InstructorSerializer(serializers.ModelSerializer):
+class PersonSerializer(serializers.ModelSerializer):
+    has_password = serializers.BooleanField(read_only=True, default=False)
+
+    def validate_phone(self, value):
+        digits = value.translate(str.maketrans('', '', ' ()-')).removeprefix('+')
+        if not digits.isascii() or not digits.isdigit() or not 7 <= len(digits) <= 15:
+            if self.instance and self.instance.phone == value:
+                return value
+            raise serializers.ValidationError('Enter a phone number with 7 to 15 digits.')
+        return value
+
+
+class InstructorSerializer(PersonSerializer):
     class Meta:
         model = Instructor
         exclude = ['self_link_blocked']
         read_only_fields = ['user_id']
 
-class LearnerSerializer(serializers.ModelSerializer):
+class LearnerSerializer(PersonSerializer):
+    def validate_instructor(self, value):
+        if value and not value.is_active and (not self.instance or self.instance.instructor_id != value.pk):
+            raise serializers.ValidationError('Choose an active instructor.')
+        return value
+
     course_name = serializers.CharField(source='course.name', read_only=True)
     instructor_name = serializers.CharField(source='instructor.name', read_only=True, allow_null=True)
     total_paid = serializers.SerializerMethodField()
@@ -30,11 +47,6 @@ class LearnerSerializer(serializers.ModelSerializer):
         if not value.is_active and (not self.instance or self.instance.course_id != value.id):
             raise serializers.ValidationError('Course must be active.')
         return value
-    def validate(self, attrs):
-        if self.instance and 'course' in attrs:
-            paid = self.instance.payments.aggregate(total=Sum('amount'))['total'] or Decimal('0')
-            if paid > attrs['course'].fee: raise serializers.ValidationError({'course': 'Course fee is less than payments already recorded.'})
-        return attrs
     def get_total_paid(self, obj):
         total = getattr(obj, 'total_paid', None)
         if total is None: total = obj.payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
@@ -42,23 +54,23 @@ class LearnerSerializer(serializers.ModelSerializer):
     def get_balance(self, obj): return str(obj.course.fee - Decimal(self.get_total_paid(obj)))
 
 class SlotSerializer(serializers.ModelSerializer):
+    learner = serializers.PrimaryKeyRelatedField(queryset=Learner.objects.filter(is_active=True),
+                                                required=False, allow_null=True)
     instructor_name = serializers.CharField(source='instructor.name', read_only=True)
     learner_name = serializers.CharField(source='learner.name', read_only=True, allow_null=True)
     class Meta:
         model = LessonSlot
         fields = '__all__'
-        read_only_fields = ['status', 'learner', 'progress_note']
-    def validate(self, attrs):
-        start = attrs.get('start_time', getattr(self.instance, 'start_time', None))
-        end = attrs.get('end_time', getattr(self.instance, 'end_time', None))
-        if start and end and end <= start: raise serializers.ValidationError({'end_time': 'End time must be later than start time.'})
-        return attrs
+        read_only_fields = ['status', 'progress_note']
 
 class AssignmentSerializer(serializers.Serializer):
     learner = serializers.PrimaryKeyRelatedField(queryset=Learner.objects.filter(is_active=True))
 
 class PaymentSerializer(serializers.ModelSerializer):
+    learner_name = serializers.CharField(source='learner.name', read_only=True)
+    notes = serializers.CharField(max_length=2000, allow_blank=True, required=False, default='')
+
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
     class Meta:
         model = Payment
-        fields = '__all__'
+        exclude = ['request_id']

@@ -1,6 +1,6 @@
 -- First Gear | Fresh Supabase project only
 -- Run this entire file once in the SQL Editor as postgres, OR run Django migrate.
--- Snapshot through school.0004_learnerinsight. Use migrate for future changes.
+-- Snapshot through school.0006_school_login. Use migrate for future changes.
 -- Existing tables cause a transaction rollback. No accounts or sample data are added.
 -- Django supplies UUIDs, timestamps and field defaults. Profile IDs come from Supabase Auth.
 
@@ -97,6 +97,7 @@ CREATE TABLE "lesson_slots" (
 );
 
 CREATE TABLE "payments" (
+    "request_id" uuid UNIQUE,
     "id" uuid NOT NULL PRIMARY KEY,
     "amount" numeric(10, 2) NOT NULL,
     "payment_date" date NOT NULL,
@@ -106,6 +107,14 @@ CREATE TABLE "payments" (
     "learner_id" uuid NOT NULL,
     CONSTRAINT "payment_positive" CHECK ("amount" > 0),
     CONSTRAINT "payment_valid_method" CHECK ("payment_method" IN ('cash', 'upi', 'card'))
+);
+
+CREATE TABLE "school_logins" (
+    "profile_id" uuid PRIMARY KEY REFERENCES "profiles" ("id") DEFERRABLE INITIALLY DEFERRED,
+    "email" varchar(254) NOT NULL UNIQUE,
+    "password_hash" varchar(128) NOT NULL,
+    "session_digest" varchar(64) UNIQUE,
+    "expires_at" timestamp with time zone
 );
 
 -- Relationships and uniqueness
@@ -145,6 +154,7 @@ CREATE INDEX "lesson_slots_instructor_id_c66d5b7c" ON "lesson_slots" ("instructo
 CREATE INDEX "lesson_slots_learner_id_aa66114c" ON "lesson_slots" ("learner_id");
 CREATE INDEX "lesson_slot_instruc_51dd45_idx" ON "lesson_slots" ("instructor_id", "lesson_date");
 CREATE INDEX "lesson_slot_learner_058a9f_idx" ON "lesson_slots" ("learner_id", "lesson_date");
+CREATE INDEX "payment_history_idx" ON "payments" ("learner_id", "payment_date" DESC, "created_at" DESC);
 CREATE INDEX "payments_learner_id_25db7ebe" ON "payments" ("learner_id");
 
 -- School data is accessed through Django. Keep direct client access closed.
@@ -160,6 +170,8 @@ ALTER TABLE public.lesson_slots ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.lesson_slots FROM PUBLIC, anon, authenticated;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.payments FROM PUBLIC, anon, authenticated;
+ALTER TABLE public.school_logins ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.school_logins FROM PUBLIC, anon, authenticated, service_role;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.profiles FROM PUBLIC, anon, authenticated;
 ALTER TABLE public.django_content_type ENABLE ROW LEVEL SECURITY;
@@ -178,7 +190,8 @@ INSERT INTO django_content_type (app_label, model) VALUES
     ('school', 'profile'),
     ('school', 'lessonslot'),
     ('school', 'payment'),
-    ('school', 'learnerinsight');
+    ('school', 'learnerinsight'),
+    ('school', 'schoollogin');
 
 INSERT INTO django_migrations (app, name, applied) VALUES
     ('contenttypes', '0001_initial', CURRENT_TIMESTAMP),
@@ -186,6 +199,8 @@ INSERT INTO django_migrations (app, name, applied) VALUES
     ('school', '0001_initial', CURRENT_TIMESTAMP),
     ('school', '0002_private_tables', CURRENT_TIMESTAMP),
     ('school', '0003_preserve_account_unlink', CURRENT_TIMESTAMP),
-    ('school', '0004_learnerinsight', CURRENT_TIMESTAMP);
+    ('school', '0004_learnerinsight', CURRENT_TIMESTAMP),
+    ('school', '0005_payment_request_history', CURRENT_TIMESTAMP),
+    ('school', '0006_school_login', CURRENT_TIMESTAMP);
 
 COMMIT;

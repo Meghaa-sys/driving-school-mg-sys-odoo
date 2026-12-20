@@ -4,11 +4,12 @@ from unittest.mock import patch
 
 import jwt
 from django.test import TestCase, override_settings
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.exceptions import ValidationError
 
-from .models import Course, Instructor, Learner, Profile
+from .models import Course, Instructor, Learner, LessonSlot, Profile, SchoolLogin
 
 
 SECRET = 'unit-test-only-supabase-secret-for-account-tests'
@@ -18,6 +19,7 @@ ISSUER = 'https://test.supabase.co'
 @override_settings(SUPABASE_URL=ISSUER, SUPABASE_JWT_ALGORITHM='HS256', SUPABASE_JWT_SECRET=SECRET)
 class AccountTests(TestCase):
     def setUp(self):
+        cache.delete('throttle_school_login_127.0.0.1')
         self.admin = Profile.objects.create(id=uuid.uuid4(), name='Manager', email='admin@example.com', role='admin')
         self.manager = self.as_user(self.admin.id)
         self.teacher = Instructor.objects.create(name='Teacher', email='teacher@example.com', phone='123')
@@ -40,6 +42,151 @@ class AccountTests(TestCase):
         response = self.manager.get('/api/me/')
         self.assertEqual(response.data['data']['role'], 'admin')
         self.assertIn('no-store', response['Cache-Control'])
+
+    def test_public_registration_immediate_and_repeat_sign_in(self):
+        for role in ('instructor', 'learner'):
+            client = APIClient()
+            data = {'role': role, 'name': 'New User', 'email': role+'@example.org',
+                    'password': 'my-own-test-password'}
+            response = client.post('/api/auth/register/', data, format='json')
+            self.assertEqual(response.status_code, 201, response.data)
+            account = response.data['data']
+            self.assertFalse(account['linked'])
+            self.assertEqual(account['role'], role)
+            self.assertEqual(account['name'], data['name'])
+            self.assertNotIn('password', account)
+            client.credentials(HTTP_AUTHORIZATION='Bearer '+account['access_token'])
+            self.assertEqual(client.get('/api/me/').data['data']['email'], data['email'])
+            self.assertEqual(client.get('/api/admin/dashboard/').status_code, 403)
+            self.assertEqual(client.post('/api/auth/sign-out/', {}, format='json').status_code, 200)
+            client.credentials()
+            data.pop('name')
+            again = client.post('/api/auth/sign-in/', data, format='json')
+            self.assertEqual(again.status_code, 200, again.data)
+            self.assertEqual(again.data['data']['account_code'], account['account_code'])
+            self.assertNotEqual(again.data['data']['access_token'], account['access_token'])
+
+    def test_first_booking_enrols_only_on_success(self):
+        client = APIClient()
+        data = {'role': 'learner', 'name': 'New Student', 'email': 'new@example.org',
+                'password': 'test-booking-password'}
+        login = client.post('/api/auth/register/', data, format='json').data['data']
+        client.credentials(HTTP_AUTHORIZATION='Bearer '+login['access_token'])
+        course = Course.objects.create(name='Bike', fee=750, duration=45, total_lessons=6)
+        retired = Course.objects.create(name='Old', fee=500, duration=30, total_lessons=5, is_active=False)
+        catalog = '/api/learner/courses/'
+        self.assertEqual(self.manager.get(catalog).status_code, 403)
+        result = client.get(catalog).data['data']
+        self.assertIsNone(result['current_course'])
+        self.assertEqual([c['name'] for c in result['courses']], ['Bike', 'Car'])
+        slot = LessonSlot.objects.create(instructor=self.teacher, lesson_date=timezone.localdate()+timedelta(days=1),
+                                         start_time='09:00', end_time='09:45')
+        slots = client.get('/api/learner/slots/available/?page_size=5').data['data']
+        self.assertEqual(slots['results'][0]['id'], str(slot.pk))
+        path = f'/api/learner/slots/{slot.pk}/book/'
+        choice = {'course': str(course.pk), 'fee': '750.00'}
+        for bad in [{}, {'course': str(retired.pk), 'fee': '500.00'}, {**choice, 'fee': '1.00'}]:
+            self.assertEqual(client.post(path, bad, format='json').status_code, 400)
+        slot.status = 'cancelled'
+        slot.save()
+        self.assertEqual(client.post(path, choice, format='json').status_code, 400)
+        self.assertFalse(Learner.objects.filter(email=data['email']).exists())
+        slot.status = 'available'
+        slot.save()
+        response = client.post(path, choice, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        slot.refresh_from_db()
+        self.assertEqual(slot.learner.course, course)
+        self.assertEqual(slot.learner.email, data['email'])
+        self.assertTrue(client.get('/api/me/').data['data']['linked'])
+        self.assertEqual(client.get(catalog).data['data']['current_course'], str(course.pk))
+        self.assertEqual(client.get('/api/learner/dashboard/').data['data']['outstanding_balance'], '750.00')
+        self.assertEqual(client.post(path, choice, format='json').status_code, 400)
+        self.assertEqual(Learner.objects.filter(email=data['email']).count(), 1)
+
+    def test_registration_rejects_duplicates_or_admin_and_invalid_fields(self):
+        client = APIClient()
+        data = {'name': 'New user', 'email': 'new@example.org', 'role': 'learner',
+                'password': 'first-gear-test-password'}
+        self.assertEqual(client.post('/api/auth/register/', data, format='json').status_code, 201)
+        for changes in ({'role': 'admin', 'email': 'another@example.org'},
+                        {'email': 'NEW@example.org', 'role': 'instructor'},
+                        {'email': self.admin.email}, {'name': ' '}, {'email': 'invalid'},
+                        {'password': 'short'}, {'password': ' '*15}):
+            result = client.post('/api/auth/register/', {**data, **changes}, format='json')
+            self.assertEqual(result.status_code, 400, result.data)
+        self.assertEqual(SchoolLogin.objects.count(), 1)
+
+    def test_registration_does_not_claim_existing_records(self):
+        for record, role in [(self.teacher, 'instructor'), (self.student, 'learner')]:
+            client = APIClient()
+            data = {'role': role, 'name': record.name, 'email': record.email, 'password': 'test-registration-password'}
+            login = client.post('/api/auth/register/', data, format='json').data['data']
+            client.credentials(HTTP_AUTHORIZATION='Bearer '+login['access_token'])
+            record.refresh_from_db()
+            self.assertIsNone(record.user_id)
+            dashboard = f'/api/{role}/dashboard/'
+            self.assertEqual(client.get(dashboard).status_code, 403)
+            url = f'/api/admin/{role}s/{record.pk}/account/'
+            link = {'email': record.email, 'account_code': login['account_code']}
+            self.assertEqual(client.post(url, link, format='json').status_code, 403)
+            wrong = {**link, 'account_code': 'invalid'}
+            self.assertEqual(self.manager.post(url, wrong, format='json').status_code, 400)
+            self.assertEqual(self.manager.post(url, link, format='json').status_code, 200)
+            self.assertTrue(client.get('/api/me/').data['data']['linked'])
+            self.assertEqual(client.get(dashboard).status_code, 200)
+
+    def test_school_password_sign_in_both_roles(self):
+        for record, role in [(self.teacher, 'instructor'), (self.student, 'learner')]:
+            url = f'/api/admin/{role}s/{record.pk}/account/'
+            body = {'email': record.email, 'password': 'long-enough-test-password'}
+            client = APIClient()
+            self.assertEqual(client.patch(url, body, format='json').status_code, 401)
+            self.assertEqual(self.manager.patch(url, body, format='json').status_code, 200)
+            record.refresh_from_db()
+            login = SchoolLogin.objects.get(pk=record.user_id)
+            self.assertNotEqual(login.password_hash, body['password'])
+            listing = self.manager.get(f'/api/admin/{role}s/').data['data']['results'][0]
+            self.assertTrue(listing['has_password'])
+            self.assertNotIn('password_hash', listing)
+            other = 'learner' if role == 'instructor' else 'instructor'
+            def sign_in(**changes):
+                return client.post('/api/auth/sign-in/', {**body, 'role': role, **changes}, format='json')
+            self.assertEqual(sign_in(role=other).status_code, 400)
+            self.assertEqual(sign_in(password='wrong').status_code, 400)
+            response = sign_in(email=record.email.upper())
+            self.assertEqual(response.status_code, 200, response.data)
+            token = response.data['data']['access_token']
+            client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+            self.assertEqual(client.get('/api/me/').data['data']['role'], role)
+            self.assertEqual(client.get(f'/api/{role}/dashboard/').status_code, 200)
+            self.assertEqual(client.get(f'/api/{other}/dashboard/').status_code, 403)
+            self.assertEqual(client.get('/api/admin/dashboard/').status_code, 403)
+            self.assertEqual(client.patch(url, body, format='json').status_code, 403)
+            self.assertEqual(client.post('/api/auth/sign-out/', {}, format='json').status_code, 200)
+            self.assertEqual(client.get('/api/me/').status_code, 401)
+
+    def test_school_access_reset_and_unlink(self):
+        url = f'/api/admin/learners/{self.student.pk}/account/'
+        body = {'email': self.student.email, 'password': 'first-test-password'}
+        self.assertEqual(self.manager.patch(url, {**body, 'password': 'short'}, format='json').status_code, 400)
+        self.assertEqual(self.manager.patch(url, body, format='json').status_code, 200)
+        self.student.refresh_from_db()
+        client = APIClient()
+        data = {**body, 'role': 'learner'}
+        token = client.post('/api/auth/sign-in/', data, format='json').data['data']['access_token']
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+        uid = str(self.student.user_id)
+        reset = {**body, 'user_id': uid, 'password': 'different-test-password'}
+        self.assertEqual(self.manager.patch(url, reset, format='json').status_code, 200)
+        self.assertEqual(client.get('/api/me/').status_code, 401)
+        self.assertEqual(client.post('/api/auth/sign-in/', data, format='json').status_code, 400)
+        self.assertEqual(self.manager.delete(url+'?user='+uid).status_code, 200)
+        self.assertTrue(SchoolLogin.objects.filter(pk=uid, session_digest=None).exists())
+        data['password'] = reset['password']
+        response = client.post('/api/auth/sign-in/', data, format='json')
+        self.assertFalse(response.data['data']['linked'])
+        self.assertTrue(Learner.objects.filter(pk=self.student.pk, user_id=None).exists())
 
     @patch('school.accounts.confirmed_user')
     def test_verified_first_sign_in_and_repeat_login(self, confirmed):

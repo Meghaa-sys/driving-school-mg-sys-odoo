@@ -14,6 +14,18 @@ class Profile(models.Model):
         db_table = 'profiles'
         constraints = [models.CheckConstraint(condition=Q(role__in=['admin','instructor','learner']), name='valid_profile_role')]
 
+class SchoolLogin(models.Model):
+    """School-managed credentials for a learner or instructor profile."""
+    profile = models.OneToOneField(Profile, primary_key=True, on_delete=models.CASCADE)
+    email = models.EmailField(unique=True)
+    password_hash = models.CharField(max_length=128)
+    session_digest = models.CharField(max_length=64, unique=True, null=True)
+    expires_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = 'school_logins'
+
+
 class Course(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=150)
@@ -89,9 +101,11 @@ class Payment(models.Model):
     learner = models.ForeignKey(Learner, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     payment_date = models.DateField()
+    request_id = models.UUIDField(null=True, unique=True, editable=False)
     payment_method = models.CharField(max_length=10, choices=[(x,x) for x in ('cash','upi','card')])
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         db_table = 'payments'
+        indexes = [models.Index(fields=['learner', '-payment_date', '-created_at'], name='payment_history_idx')]
         constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name='payment_positive'), models.CheckConstraint(condition=Q(payment_method__in=['cash','upi','card']), name='payment_valid_method')]
